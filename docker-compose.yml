@@ -17,6 +17,8 @@ services:
       MAX_UPLOAD_GB: "5"
       # проверка TLS у реестра (для https-реестра с валидным сертификатом)
       # REGISTRY_TLS_VERIFY: "true"
+      # язык интерфейса по умолчанию: ru / en / de / es / zh
+      # DEFAULT_LANGUAGE: "en"
     # tar целиком пишется во временный каталог контейнера — при нехватке места вынесите /tmp:
     # volumes:
     #   - ./tmp:/tmp

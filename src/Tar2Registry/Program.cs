@@ -20,6 +20,133 @@ var maxUploadGb = double.TryParse(Environment.GetEnvironmentVariable("MAX_UPLOAD
 var maxUploadBytes = (long)(maxUploadGb * 1024 * 1024 * 1024);
 var skopeoPath = Environment.GetEnvironmentVariable("SKOPEO_PATH") ?? "skopeo";
 var registryHost = registryUrl.Contains("//") ? registryUrl.Split("//", 2)[1] : registryUrl;
+// язык интерфейса: DEFAULT_LANGUAGE=ru|en|de|es|zh (по умолчанию ru); пользователь может переопределить cookie t2r-lang
+var defaultLanguage = (Environment.GetEnvironmentVariable("DEFAULT_LANGUAGE") ?? "ru").Trim().ToLowerInvariant() switch
+{
+    "en" => "en", "de" => "de", "es" => "es", "zh" => "zh", _ => "ru"
+};
+var knownLanguages = new[] { "ru", "en", "de", "es", "zh" };
+
+// язык текущего запроса: cookie t2r-lang (ставит переключатель в UI) -> DEFAULT_LANGUAGE
+string RequestLang(HttpContext ctx)
+{
+    var c = ctx.Request.Cookies["t2r-lang"];
+    return c != null && knownLanguages.Contains(c) ? c : defaultLanguage;
+}
+
+// словари сообщений API (ошибки/успех видны пользователю в интерфейсе)
+var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
+{
+    ["ru"] = new()
+    {
+        ["noFile"] = "нет файла",
+        ["noManifest"] = "в архиве нет manifest.json",
+        ["badTar"] = "файл не похож на docker save tar: {0}",
+        ["busy"] = "уже идёт другая загрузка — дождитесь её окончания",
+        ["needFileRepo"] = "нужны файл и путь в реестре",
+        ["tooBig"] = "файл больше {0} ГБ",
+        ["badRepo"] = "некорректный путь в реестре: только строчные буквы, цифры и разделители . _ - /",
+        ["badTag"] = "некорректная метка «{0}»: буквы, цифры, . _ - до 128 символов",
+        ["deleteOff"] = "удаление отключено (ENABLE_DELETE=false)",
+        ["needRepoTag"] = "нужны repo и tag",
+        ["badRepoTag"] = "некорректные repo или tag",
+        ["registryDown"] = "реестр недоступен",
+        ["manifestNotFound"] = "манифест не найден",
+        ["noDigest"] = "реестр не отдал digest",
+        ["registryStatus"] = "реестр вернул {0}",
+        ["loaded"] = "{0}:{1} загружен в реестр",
+        ["markedDeleted"] = "{0}:{1} помечен удалённым",
+        ["catalogUp"] = "{0} репозиториев",
+    },
+    ["en"] = new()
+    {
+        ["noFile"] = "no file",
+        ["noManifest"] = "manifest.json not found in the archive",
+        ["badTar"] = "file does not look like a docker save tar: {0}",
+        ["busy"] = "another upload is in progress — wait for it to finish",
+        ["needFileRepo"] = "file and registry path are required",
+        ["tooBig"] = "file is larger than {0} GB",
+        ["badRepo"] = "invalid registry path: lowercase letters, digits and separators . _ - / only",
+        ["badTag"] = "invalid tag \"{0}\": letters, digits, . _ - up to 128 characters",
+        ["deleteOff"] = "delete is disabled (ENABLE_DELETE=false)",
+        ["needRepoTag"] = "repo and tag are required",
+        ["badRepoTag"] = "invalid repo or tag",
+        ["registryDown"] = "registry is unreachable",
+        ["manifestNotFound"] = "manifest not found",
+        ["noDigest"] = "registry did not return a digest",
+        ["registryStatus"] = "registry returned {0}",
+        ["loaded"] = "{0}:{1} pushed to the registry",
+        ["markedDeleted"] = "{0}:{1} marked for deletion",
+        ["catalogUp"] = "{0} repositories",
+    },
+    ["de"] = new()
+    {
+        ["noFile"] = "keine Datei",
+        ["noManifest"] = "manifest.json im Archiv nicht gefunden",
+        ["badTar"] = "Datei sieht nicht wie ein docker-save-tar aus: {0}",
+        ["busy"] = "ein anderer Upload läuft bereits — bitte warten",
+        ["needFileRepo"] = "Datei und Registry-Pfad sind erforderlich",
+        ["tooBig"] = "Datei größer als {0} GB",
+        ["badRepo"] = "ungültiger Registry-Pfad: nur Kleinbuchstaben, Ziffern und Trennzeichen . _ - /",
+        ["badTag"] = "ungültiges Tag „{0}“: Buchstaben, Ziffern, . _ - bis 128 Zeichen",
+        ["deleteOff"] = "Löschen ist deaktiviert (ENABLE_DELETE=false)",
+        ["needRepoTag"] = "repo und tag sind erforderlich",
+        ["badRepoTag"] = "ungültiges repo oder tag",
+        ["registryDown"] = "Registry nicht erreichbar",
+        ["manifestNotFound"] = "Manifest nicht gefunden",
+        ["noDigest"] = "Registry hat keinen Digest geliefert",
+        ["registryStatus"] = "Registry antwortete mit {0}",
+        ["loaded"] = "{0}:{1} in die Registry geladen",
+        ["markedDeleted"] = "{0}:{1} zum Löschen markiert",
+        ["catalogUp"] = "{0} Repositories",
+    },
+    ["es"] = new()
+    {
+        ["noFile"] = "no hay archivo",
+        ["noManifest"] = "manifest.json no encontrado en el archivo",
+        ["badTar"] = "el archivo no parece un tar de docker save: {0}",
+        ["busy"] = "ya hay otra carga en curso — espere a que termine",
+        ["needFileRepo"] = "se requieren archivo y ruta del registro",
+        ["tooBig"] = "el archivo supera {0} GB",
+        ["badRepo"] = "ruta del registro no válida: solo minúsculas, dígitos y separadores . _ - /",
+        ["badTag"] = "etiqueta «{0}» no válida: letras, dígitos, . _ - hasta 128 caracteres",
+        ["deleteOff"] = "eliminación desactivada (ENABLE_DELETE=false)",
+        ["needRepoTag"] = "se requieren repo y tag",
+        ["badRepoTag"] = "repo o tag no válidos",
+        ["registryDown"] = "registro inaccesible",
+        ["manifestNotFound"] = "manifiesto no encontrado",
+        ["noDigest"] = "el registro no devolvió digest",
+        ["registryStatus"] = "el registro devolvió {0}",
+        ["loaded"] = "{0}:{1} cargado en el registro",
+        ["markedDeleted"] = "{0}:{1} marcado para eliminación",
+        ["catalogUp"] = "{0} repositorios",
+    },
+    ["zh"] = new()
+    {
+        ["noFile"] = "没有文件",
+        ["noManifest"] = "压缩包中没有 manifest.json",
+        ["badTar"] = "文件不是 docker save 的 tar：{0}",
+        ["busy"] = "已有另一个上传在进行 — 请等待其完成",
+        ["needFileRepo"] = "需要文件和仓库路径",
+        ["tooBig"] = "文件大于 {0} GB",
+        ["badRepo"] = "仓库路径不正确：只能使用小写字母、数字和分隔符 . _ - /",
+        ["badTag"] = "标签「{0}」不正确：字母、数字、. _ -，最多 128 个字符",
+        ["deleteOff"] = "删除功能已禁用 (ENABLE_DELETE=false)",
+        ["needRepoTag"] = "需要 repo 和 tag",
+        ["badRepoTag"] = "repo 或 tag 不正确",
+        ["registryDown"] = "仓库服务不可达",
+        ["manifestNotFound"] = "清单未找到",
+        ["noDigest"] = "仓库服务未返回 digest",
+        ["registryStatus"] = "仓库服务返回 {0}",
+        ["loaded"] = "{0}:{1} 已推送到仓库",
+        ["markedDeleted"] = "{0}:{1} 已标记删除",
+        ["catalogUp"] = "{0} 个仓库",
+    },
+};
+
+// форматирование сообщения по ключу; {0}/{1} подставляются как в string.Format
+string Msg(HttpContext ctx, string key, params object[] args) =>
+    string.Format(ApiMsgs[RequestLang(ctx)].GetValueOrDefault(key, key), args);
 
 // лимиты тела запроса: по умолчанию Kestrel режет на ~28 МБ, multipart — на 128 МБ
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = maxUploadBytes + 1024 * 1024);
@@ -73,23 +200,40 @@ async Task<(JsonElement? Body, string? Next)> RegistryGet(string path)
 
 IResult Html(string body) => Results.Content(body, "text/html; charset=utf-8");
 
-IResult LoginPage(string? error) => Html(
-    "<!doctype html><html lang=ru><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'>"
-    + "<title>Вход — tar2registry</title><style>"
-    + ":root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--text:#e6edf3;--text-2:#9198a1;--blue:#58a6ff;--green:#238636;--red:#f85149}"
-    + "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);max-width:340px;margin:12vh auto;padding:0 16px;font-size:14px}"
-    + ".card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:24px 20px}"
-    + "h2{margin:0;font-size:16px}.hint{color:var(--text-2);font-size:13px;margin:2px 0 16px}"
-    + "input{width:100%;padding:8px 12px;margin:6px 0 14px;box-sizing:border-box;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:14px}"
-    + "input:focus{outline:2px solid var(--blue);outline-offset:-1px}"
-    + "button{width:100%;padding:8px;border:none;border-radius:6px;background:var(--green);color:#fff;font-size:14px;font-weight:500;cursor:pointer}"
-    + "button:hover{background:#2ea043}"
-    + "b{color:var(--red);display:block;margin-bottom:8px;font-weight:500;font-size:13px}</style><body>"
-    + "<div class=card><h2>Реестр образов</h2><p class=hint>Вход по паролю</p>"
-    + (error == "1" ? "<b>Неверный пароль</b>" : "")
-    + "<form method=post><input type=password name=password placeholder=Пароль autofocus><button>Войти</button></form></div></body></html>");
+var LoginDict = new Dictionary<string, (string Title, string Heading, string Hint, string Error, string Placeholder, string Button, string HtmlLang)>()
+{
+    ["ru"] = ("Вход — tar2registry", "Реестр образов", "Вход по паролю", "Неверный пароль", "Пароль", "Войти", "ru"),
+    ["en"] = ("Sign in — tar2registry", "Image registry", "Password sign-in", "Wrong password", "Password", "Sign in", "en"),
+    ["de"] = ("Anmelden — tar2registry", "Image-Registry", "Anmeldung per Passwort", "Falsches Passwort", "Passwort", "Anmelden", "de"),
+    ["es"] = ("Acceso — tar2registry", "Registro de imágenes", "Acceso por contraseña", "Contraseña incorrecta", "Contraseña", "Entrar", "es"),
+    ["zh"] = ("登录 — tar2registry", "镜像仓库", "密码登录", "密码错误", "密码", "登录", "zh"),
+};
 
-app.MapGet("/login", (string? e) => LoginPage(e));
+IResult LoginPage(string lang, string? error)
+{
+    var t = LoginDict[lang];
+    return Html(
+        $"<!doctype html><html lang={t.HtmlLang}><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'>"
+        + $"<title>{t.Title}</title><style>"
+        + ":root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--text:#e6edf3;--text-2:#9198a1;--blue:#58a6ff;--green:#238636;--red:#f85149}"
+        + "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);max-width:340px;margin:12vh auto;padding:0 16px;font-size:14px}"
+        + ".card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:24px 20px}"
+        + "h2{margin:0;font-size:16px}.hint{color:var(--text-2);font-size:13px;margin:2px 0 16px}"
+        + "input{width:100%;padding:8px 12px;margin:6px 0 14px;box-sizing:border-box;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:14px}"
+        + "input:focus{outline:2px solid var(--blue);outline-offset:-1px}"
+        + "button{width:100%;padding:8px;border:none;border-radius:6px;background:var(--green);color:#fff;font-size:14px;font-weight:500;cursor:pointer}"
+        + "button:hover{background:#2ea043}"
+        + "b{color:var(--red);display:block;margin-bottom:8px;font-weight:500;font-size:13px}"
+        + ".langs{position:fixed;top:12px;right:12px;font-size:12px}.langs a{color:var(--text-2);text-decoration:none;margin-left:8px}.langs a.cur{color:var(--blue)}"
+        + "</style><body>"
+        + $"<nav class=langs>{string.Join("", knownLanguages.Select(l => $"<a href='/login?lang={l}'{(l == lang ? " class=cur" : "")}>{l.ToUpperInvariant()}</a>"))}</nav>"
+        + $"<div class=card><h2>{t.Heading}</h2><p class=hint>{t.Hint}</p>"
+        + (error == "1" ? $"<b>{t.Error}</b>" : "")
+        + $"<form method=post><input type=password name=password placeholder={t.Placeholder} autofocus><button>{t.Button}</button></form></div></body></html>");
+}
+
+app.MapGet("/login", (HttpContext ctx, string? e, string? lang) => LoginPage(
+    lang != null && knownLanguages.Contains(lang) ? lang : RequestLang(ctx), e));
 
 // примитивный rate-limit входа: растущая задержка после 5 неудач с одного IP
 var loginFails = new ConcurrentDictionary<string, (int Count, DateTime Since)>();
@@ -163,7 +307,7 @@ app.MapGet("/api/catalog", async () =>
     }));
 
     var repos = names.Select((name, i) => new { name, tags = tagsByRepo[i] });
-    return Results.Json(new { registryHost, enableDelete, repos });
+    return Results.Json(new { registryHost, enableDelete, language = defaultLanguage, repos });
 });
 
 // ---------- разбор tar ----------
@@ -172,7 +316,7 @@ app.MapPost("/api/inspect", async (HttpContext ctx) =>
 {
     var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
     var file = form.Files["file"];
-    if (file is null || file.Length == 0) return Results.Json(new { error = "нет файла" }, statusCode: 400);
+    if (file is null || file.Length == 0) return Results.Json(new { error = Msg(ctx, "noFile") }, statusCode: 400);
     try
     {
         // Kestrel уже забуферизовал тело на диск — читаем поток напрямую, без копии в RAM
@@ -200,12 +344,12 @@ app.MapPost("/api/inspect", async (HttpContext ctx) =>
                 return Results.Json(new { repoTags = tags });
             }
         }
-        return Results.Json(new { error = "в архиве нет manifest.json" }, statusCode: 400);
+        return Results.Json(new { error = Msg(ctx, "noManifest") }, statusCode: 400);
     }
     catch (OperationCanceledException) { return Results.StatusCode(499); }
     catch (Exception ex)
     {
-        return Results.Json(new { error = "файл не похож на docker save tar: " + ex.Message }, statusCode: 400);
+        return Results.Json(new { error = Msg(ctx, "badTar", ex.Message) }, statusCode: 400);
     }
 }).DisableAntiforgery();
 
@@ -216,7 +360,7 @@ var uploadGate = new SemaphoreSlim(1, 1); // одна загрузка за ра
 app.MapPost("/api/upload", async (HttpContext ctx) =>
 {
     if (!await uploadGate.WaitAsync(0))
-        return Results.Json(new { error = "уже идёт другая загрузка — дождитесь её окончания" }, statusCode: 409);
+        return Results.Json(new { error = Msg(ctx, "busy") }, statusCode: 409);
     var tmp = Path.Combine(Path.GetTempPath(), "t2r-" + Guid.NewGuid() + ".tar");
     string? authFile = null;
     try
@@ -231,14 +375,14 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
             .ToList();
         if (tags.Count == 0) tags.Add("latest");
         if (file is null || file.Length == 0 || repo == "")
-            return Results.Json(new { error = "нужны файл и путь в реестре" }, statusCode: 400);
+            return Results.Json(new { error = Msg(ctx, "needFileRepo") }, statusCode: 400);
         if (file.Length > maxUploadBytes)
-            return Results.Json(new { error = $"файл больше {maxUploadGb} ГБ" }, statusCode: 400);
+            return Results.Json(new { error = Msg(ctx, "tooBig", maxUploadGb) }, statusCode: 400);
         if (!repoRx.IsMatch(repo))
-            return Results.Json(new { error = "некорректный путь в реестре: только строчные буквы, цифры и разделители . _ - /" }, statusCode: 400);
+            return Results.Json(new { error = Msg(ctx, "badRepo") }, statusCode: 400);
         foreach (var tag in tags)
             if (!tagRx.IsMatch(tag))
-                return Results.Json(new { error = $"некорректная метка «{tag}»: буквы, цифры, . _ - до 128 символов" }, statusCode: 400);
+                return Results.Json(new { error = Msg(ctx, "badTag", tag) }, statusCode: 400);
 
         await using (var fs = File.Create(tmp)) await file.CopyToAsync(fs, ctx.RequestAborted);
 
@@ -282,7 +426,7 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
             if (p.ExitCode != 0)
                 return Results.Json(new { error = $"skopeo ({repo}:{tag}): " + err[^Math.Min(err.Length, 800)..] }, statusCode: 500);
         }
-        return Results.Json(new { ok = true, message = $"{repo}:{string.Join(", ", tags)} загружен в реестр" });
+        return Results.Json(new { ok = true, message = Msg(ctx, "loaded", repo, string.Join(", ", tags)) });
     }
     catch (OperationCanceledException) { return Results.StatusCode(499); }
     catch (Exception ex)
@@ -301,13 +445,13 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
 
 app.MapPost("/api/delete", async (HttpContext ctx) =>
 {
-    if (!enableDelete) return Results.Json(new { error = "удаление отключено (ENABLE_DELETE=false)" }, statusCode: 403);
+    if (!enableDelete) return Results.Json(new { error = Msg(ctx, "deleteOff") }, statusCode: 403);
     var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
     var repo = form["repo"].ToString().Trim('/');
     var tag = form["tag"].ToString();
-    if (repo == "" || tag == "") return Results.Json(new { error = "нужны repo и tag" }, statusCode: 400);
+    if (repo == "" || tag == "") return Results.Json(new { error = Msg(ctx, "needRepoTag") }, statusCode: 400);
     if (!repoRx.IsMatch(repo) || !tagRx.IsMatch(tag))
-        return Results.Json(new { error = "некорректные repo или tag" }, statusCode: 400);
+        return Results.Json(new { error = Msg(ctx, "badRepoTag") }, statusCode: 400);
 
     var req = new HttpRequestMessage(HttpMethod.Get, $"{registryUrl}/v2/{repo}/manifests/{tag}");
     if (authHeader != null) req.Headers.Authorization = new("Basic", authHeader);
@@ -317,18 +461,18 @@ app.MapPost("/api/delete", async (HttpContext ctx) =>
     req.Headers.Accept.ParseAdd("application/vnd.oci.image.manifest.v1+json");
     req.Headers.Accept.ParseAdd("application/vnd.oci.image.index.v1+json");
     using var resp = await SendOrNull(req);
-    if (resp is null) return Results.Json(new { error = "реестр недоступен" }, statusCode: 502);
-    if (!resp.IsSuccessStatusCode) return Results.Json(new { error = "манифест не найден" }, statusCode: 404);
+    if (resp is null) return Results.Json(new { error = Msg(ctx, "registryDown") }, statusCode: 502);
+    if (!resp.IsSuccessStatusCode) return Results.Json(new { error = Msg(ctx, "manifestNotFound") }, statusCode: 404);
     var digest = resp.Headers.TryGetValues("Docker-Content-Digest", out var vals) ? vals.FirstOrDefault() : null;
-    if (digest is null) return Results.Json(new { error = "реестр не отдал digest" }, statusCode: 502);
+    if (digest is null) return Results.Json(new { error = Msg(ctx, "noDigest") }, statusCode: 502);
 
     using var del = new HttpRequestMessage(HttpMethod.Delete, $"{registryUrl}/v2/{repo}/manifests/{digest}");
     if (authHeader != null) del.Headers.Authorization = new("Basic", authHeader);
     using var resp3 = await SendOrNull(del);
-    if (resp3 is null) return Results.Json(new { error = "реестр недоступен" }, statusCode: 502);
+    if (resp3 is null) return Results.Json(new { error = Msg(ctx, "registryDown") }, statusCode: 502);
     return resp3.IsSuccessStatusCode
-        ? Results.Json(new { ok = true, message = $"{repo}:{tag} помечен удалённым" })
-        : Results.Json(new { error = "реестр вернул " + resp3.StatusCode }, statusCode: 502);
+        ? Results.Json(new { ok = true, message = Msg(ctx, "markedDeleted", repo, tag) })
+        : Results.Json(new { error = Msg(ctx, "registryStatus", (int)resp3.StatusCode) }, statusCode: 502);
 }).DisableAntiforgery();
 
 // ---------- статика ----------

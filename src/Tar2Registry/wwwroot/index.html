@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -29,6 +29,13 @@ h1{font-size:18px;font-weight:600;margin:0}
 .spacer{flex:1}
 .link{color:var(--text-2);font-size:13px;text-decoration:none;padding:5px 10px;border:1px solid var(--line);border-radius:var(--radius)}
 .link:hover{color:var(--text);background:var(--panel-2)}
+/* переключатель языка */
+.langs{display:flex;gap:2px;align-items:center}
+.langs button{background:none;border:1px solid transparent;color:var(--text-2);font-size:11px;
+  padding:2px 6px;border-radius:4px;cursor:pointer;text-transform:uppercase;letter-spacing:.5px}
+.langs button:hover{color:var(--text)}
+.langs button.cur{color:var(--blue);border-color:var(--line)}
+.langs .sep{color:var(--text-3);font-size:11px}
 
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
 .card-header{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
@@ -146,21 +153,22 @@ input[type=file]:disabled::file-selector-button:hover{background:var(--btn-gray)
     <h1>tar2registry</h1>
     <span class="host" id="host"></span>
     <span class="spacer"></span>
-    <a class="link" href="/logout">Выйти</a>
+    <nav class="langs" id="langs"></nav>
+    <a class="link" href="/logout" data-i18n="logout">Выйти</a>
   </header>
 
   <div id="msg"></div>
 
   <section class="card">
     <div class="card-header">
-      <h2>Репозитории</h2>
+      <h2 data-i18n="repos">Репозитории</h2>
       <span class="badge" id="count"></span>
     </div>
     <div class="card-body">
-      <input type="text" class="search" id="filter" placeholder="Фильтр: имя репозитория или метка, например 2026.11">
+      <input type="text" class="search" id="filter" data-i18n-ph="filter" placeholder="Фильтр: имя репозитория или метка, например 2026.11">
       <div class="tablewrap">
       <table>
-        <thead><tr><th>Репозиторий</th><th>Метки</th><th>Pull</th></tr></thead>
+        <thead><tr><th data-i18n="thRepo">Репозиторий</th><th data-i18n="thTags">Метки</th><th>Pull</th></tr></thead>
         <tbody id="tbody"></tbody>
       </table>
       </div>
@@ -169,23 +177,23 @@ input[type=file]:disabled::file-selector-button:hover{background:var(--btn-gray)
 
   <section class="card">
     <div class="card-header upload">
-      <h2>Загрузить образ из tar</h2>
+      <h2 data-i18n="uploadTitle">Загрузить образ из tar</h2>
     </div>
     <div class="card-body">
       <form id="upl">
         <div class="fgroup">
-          <label for="file">Файл tar</label>
+          <label for="file" data-i18n="tarFile">Файл tar</label>
           <input type="file" id="file" accept=".tar,.tar.gz,.tgz" required>
         </div>
         <p class="foundwrap" id="foundwrap">
-          <span class="foundlabel" id="foundlabel">Метки в архиве — появятся после чтения архива</span>
+          <span class="foundlabel" id="foundlabel" data-i18n="foundEmpty">Метки в архиве — появятся после чтения архива</span>
           <span class="foundchips" id="foundchips"></span>
         </p>
         <div class="fgroup">
-          <label for="repo">Путь в реестре <span class="hint">без адреса и метки; разделитель папок — «/», не «-»</span></label>
-          <div class="hostwrap"><span class="hostprefix" id="hostprefix">реестр/</span><input type="text" id="repo" placeholder="monitor-proektov/backend" required></div>
-          <label style="margin-top:12px">Метки <span class="hint">через Enter или запятую; например latest и 2026.ММ.ДД-коммит</span></label>
-          <div class="chipbox" id="chipbox"><button type="button" class="chip addown" id="addown" title="Ввести свою метку">+ своя метка</button><input type="text" id="taginput"></div>
+          <label for="repo"><span data-i18n="repoPath">Путь в реестре</span> <span class="hint" data-i18n="repoHint">без адреса и метки; разделитель папок — «/», не «-»</span></label>
+          <div class="hostwrap"><span class="hostprefix" id="hostprefix" data-i18n="hostPrefix">реестр/</span><input type="text" id="repo" placeholder="monitor-proektov/backend" required></div>
+          <label style="margin-top:12px"><span data-i18n="tagsLbl">Метки</span> <span class="hint" data-i18n="tagsHint">через Enter или запятую; например latest и 2026.ММ.ДД-коммит</span></label>
+          <div class="chipbox" id="chipbox"><button type="button" class="chip addown" id="addown" data-i18n-title="addownTitle" data-i18n="addown">+ своя метка</button><input type="text" id="taginput"></div>
         </div>
         <input type="hidden" id="tag">
         <button type="submit" class="btn" id="btn">Загрузить</button>
@@ -198,9 +206,146 @@ input[type=file]:disabled::file-selector-button:hover{background:var(--btn-gray)
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const msg = (t, cls) => $('msg').innerHTML = `<div class="msg ${cls}">${t}</div>`;
+
+// ——— языки интерфейса ———
+// словарь: статические подписи (data-i18n) и строки JS-сообщений
+const L10N = {
+ru: {
+  logout:'Выйти', repos:'Репозитории', filter:'Фильтр: имя репозитория или метка, например 2026.11',
+  thRepo:'Репозиторий', thTags:'Метки', uploadTitle:'Загрузить образ из tar', tarFile:'Файл tar',
+  foundEmpty:'Метки в архиве — появятся после чтения архива', repoPath:'Путь в реестре',
+  repoHint:'без адреса и метки; разделитель папок — «/», не «-»', hostPrefix:'реестр/',
+  tagsLbl:'Метки', tagsHint:'через Enter или запятую; например latest и 2026.ММ.ДД-коммит',
+  addown:'+ своя метка', addownTitle:'Ввести свою метку', uploadBtn:'Загрузить',
+  copied:'Скопировано: <code>{0}</code>', copyFail:'Не удалось скопировать: {0}', netErr:'ошибка сети',
+  catalogDown:'Реестр недоступен (код {0})', pollFail:'Не удалось опросить реестр: {0}',
+  emptyReg:'Реестр пуст — загрузите первый tar ниже', noTags:'нет меток',
+  delTitle:'Удалить метку', tagTitle:'Скопировать docker pull', usepathTitle:'Подставить этот путь в форму загрузки',
+  copyPullTitle:'Скопировать docker pull (latest)', addTitle:'Добавить в метки: {0}', chipDel:'Убрать метку',
+  delConfirm:'Удалить метку «{0}» у {1}?\nМанифест будет помечен удалённым; место освободит только сборка мусора реестра.',
+  delFail:'ошибка удаления', netErrShort:'Ошибка сети: {0}', reading:'Читаю архив…',
+  readFail:'Не удалось прочитать архив: {0}', foundReady:'Метки в архиве — нажмите, чтобы добавить:',
+  foundNone:'Метки в архиве не найдены — укажите путь и метки ниже вручную',
+  fixedPath:'Путь в реестре поправлен на путь из архива: <code>{0}</code>',
+  uploading:'Загружаю… {0}%', pushing:'Пушу в реестр…', uploaded:'Загружено: {0}', unknownErr:'неизвестная ошибка',
+},
+en: {
+  logout:'Sign out', repos:'Repositories', filter:'Filter by repository name or tag, e.g. 2026.11',
+  thRepo:'Repository', thTags:'Tags', uploadTitle:'Upload image from tar', tarFile:'tar file',
+  foundEmpty:'Tags in the archive — shown after the archive is read', repoPath:'Registry path',
+  repoHint:'no host or tag; folder separator is «/», not «-»', hostPrefix:'registry/',
+  tagsLbl:'Tags', tagsHint:'via Enter or comma; e.g. latest and 2026.MM.DD-commit',
+  addown:'+ custom tag', addownTitle:'Enter your own tag', uploadBtn:'Upload',
+  copied:'Copied: <code>{0}</code>', copyFail:'Could not copy: {0}', netErr:'network error',
+  catalogDown:'Registry unreachable (status {0})', pollFail:'Could not query registry: {0}',
+  emptyReg:'Registry is empty — upload the first tar below', noTags:'no tags',
+  delTitle:'Delete tag', tagTitle:'Copy docker pull', usepathTitle:'Put this path into the upload form',
+  copyPullTitle:'Copy docker pull (latest)', addTitle:'Add tag: {0}', chipDel:'Remove tag',
+  delConfirm:'Delete tag «{0}» of {1}?\nThe manifest will be marked for deletion; only registry garbage collection frees the space.',
+  delFail:'delete failed', netErrShort:'Network error: {0}', reading:'Reading archive…',
+  readFail:'Could not read archive: {0}', foundReady:'Tags in the archive — click to add:',
+  foundNone:'No tags found in the archive — set the path and tags below manually',
+  fixedPath:'Registry path corrected to the archive path: <code>{0}</code>',
+  uploading:'Uploading… {0}%', pushing:'Pushing to registry…', uploaded:'Uploaded: {0}', unknownErr:'unknown error',
+},
+de: {
+  logout:'Abmelden', repos:'Repositories', filter:'Filter nach Repository-Name oder Tag, z. B. 2026.11',
+  thRepo:'Repository', thTags:'Tags', uploadTitle:'Image aus tar hochladen', tarFile:'tar-Datei',
+  foundEmpty:'Tags im Archiv — erscheinen nach dem Einlesen', repoPath:'Registry-Pfad',
+  repoHint:'ohne Host und Tag; Trennzeichen ist „/“, nicht „-“', hostPrefix:'registry/',
+  tagsLbl:'Tags', tagsHint:'per Enter oder Komma; z. B. latest und 2026.MM.TT-commit',
+  addown:'+ eigenes Tag', addownTitle:'Eigenes Tag eingeben', uploadBtn:'Hochladen',
+  copied:'Kopiert: <code>{0}</code>', copyFail:'Kopieren fehlgeschlagen: {0}', netErr:'Netzwerkfehler',
+  catalogDown:'Registry nicht erreichbar (Status {0})', pollFail:'Registry-Abfrage fehlgeschlagen: {0}',
+  emptyReg:'Registry ist leer — unten die erste tar hochladen', noTags:'keine Tags',
+  delTitle:'Tag löschen', tagTitle:'docker pull kopieren', usepathTitle:'Diesen Pfad in das Formular einsetzen',
+  copyPullTitle:'docker pull kopieren (latest)', addTitle:'Tag hinzufügen: {0}', chipDel:'Tag entfernen',
+  delConfirm:'Tag „{0}“ von {1} löschen?\nDas Manifest wird zum Löschen markiert; erst die Registry-Garbage Collection gibt Speicher frei.',
+  delFail:'Löschen fehlgeschlagen', netErrShort:'Netzwerkfehler: {0}', reading:'Archiv wird gelesen…',
+  readFail:'Archiv konnte nicht gelesen werden: {0}', foundReady:'Tags im Archiv — zum Hinzufügen anklicken:',
+  foundNone:'Keine Tags im Archiv gefunden — Pfad und Tags unten manuell angeben',
+  fixedPath:'Registry-Pfad an Archiv-Pfad angeglichen: <code>{0}</code>',
+  uploading:'Lade… {0}%', pushing:'Push in Registry…', uploaded:'Geladen: {0}', unknownErr:'unbekannter Fehler',
+},
+es: {
+  logout:'Salir', repos:'Repositorios', filter:'Filtrar por nombre de repositorio o etiqueta, p. ej. 2026.11',
+  thRepo:'Repositorio', thTags:'Etiquetas', uploadTitle:'Subir imagen desde tar', tarFile:'archivo tar',
+  foundEmpty:'Etiquetas del archivo — aparecerán tras leerlo', repoPath:'Ruta del registro',
+  repoHint:'sin host ni etiqueta; el separador es «/», no «-»', hostPrefix:'registro/',
+  tagsLbl:'Etiquetas', tagsHint:'con Enter o coma; p. ej. latest y 2026.MM.DD-commit',
+  addown:'+ etiqueta propia', addownTitle:'Introducir etiqueta propia', uploadBtn:'Subir',
+  copied:'Copiado: <code>{0}</code>', copyFail:'No se pudo copiar: {0}', netErr:'error de red',
+  catalogDown:'Registro inaccesible (código {0})', pollFail:'No se pudo consultar el registro: {0}',
+  emptyReg:'El registro está vacío — suba el primer tar abajo', noTags:'sin etiquetas',
+  delTitle:'Eliminar etiqueta', tagTitle:'Copiar docker pull', usepathTitle:'Poner esta ruta en el formulario',
+  copyPullTitle:'Copiar docker pull (latest)', addTitle:'Añadir etiqueta: {0}', chipDel:'Quitar etiqueta',
+  delConfirm:'¿Eliminar la etiqueta «{0}» de {1}?\nEl manifiesto quedará marcado para eliminación; solo la recolección de basura del registro libera el espacio.',
+  delFail:'eliminación fallida', netErrShort:'Error de red: {0}', reading:'Leyendo archivo…',
+  readFail:'No se pudo leer el archivo: {0}', foundReady:'Etiquetas del archivo — haga clic para añadir:',
+  foundNone:'No se encontraron etiquetas en el archivo — indique ruta y etiquetas manualmente abajo',
+  fixedPath:'Ruta corregida a la ruta del archivo: <code>{0}</code>',
+  uploading:'Subiendo… {0}%', pushing:'Enviando al registro…', uploaded:'Subido: {0}', unknownErr:'error desconocido',
+},
+zh: {
+  logout:'退出', repos:'仓库', filter:'按仓库名或标签筛选，如 2026.11',
+  thRepo:'仓库', thTags:'标签', uploadTitle:'从 tar 上传镜像', tarFile:'tar 文件',
+  foundEmpty:'压缩包中的标签 — 读取后显示', repoPath:'仓库路径',
+  repoHint:'不含主机和标签；分隔符是「/」，不是「-」', hostPrefix:'仓库/',
+  tagsLbl:'标签', tagsHint:'用 Enter 或逗号分隔；例如 latest 和 2026.月.日-commit',
+  addown:'+ 自定义标签', addownTitle:'输入自定义标签', uploadBtn:'上传',
+  copied:'已复制：<code>{0}</code>', copyFail:'复制失败：{0}', netErr:'网络错误',
+  catalogDown:'仓库服务不可达（状态码 {0}）', pollFail:'查询仓库失败：{0}',
+  emptyReg:'仓库为空 — 在下方上传第一个 tar', noTags:'无标签',
+  delTitle:'删除标签', tagTitle:'复制 docker pull', usepathTitle:'填入上传表单',
+  copyPullTitle:'复制 docker pull (latest)', addTitle:'添加标签：{0}', chipDel:'移除标签',
+  delConfirm:'删除 {1} 的标签「{0}」？\n清单将被标记删除；只有仓库垃圾回收才会释放空间。',
+  delFail:'删除失败', netErrShort:'网络错误：{0}', reading:'正在读取压缩包…',
+  readFail:'无法读取压缩包：{0}', foundReady:'压缩包中的标签 — 点击添加：',
+  foundNone:'压缩包中未找到标签 — 请在下方手动填写路径和标签',
+  fixedPath:'路径已按压缩包修正为：<code>{0}</code>',
+  uploading:'上传中… {0}%', pushing:'正在推送到仓库…', uploaded:'已上传：{0}', unknownErr:'未知错误',
+},
+};
+const LANGS = ['ru','en','de','es','zh'];
+let LANG = localStorage.getItem('t2r-lang');
+if (!LANGS.includes(LANG)) LANG = 'ru';
+// fmt: подстановка {0}/{1} как в string.Format
+const fmt = (s, ...a) => s.replace(/\{(\d+)\}/g, (m, i) => a[+i] ?? m);
+const t = (k, ...a) => fmt(L10N[LANG][k] ?? L10N.ru[k] ?? k, ...a);
+
+function setLang(l) {
+  LANG = l;
+  localStorage.setItem('t2r-lang', l);
+  // cookie — чтобы сервер отвечал сообщениями на том же языке
+  document.cookie = `t2r-lang=${l};path=/;max-age=31536000;SameSite=Strict`;
+  document.documentElement.lang = l;
+  document.documentElement.dataset.lang = l;
+  document.querySelectorAll('[data-i18n]').forEach(el => el.textContent = t(el.dataset.i18n));
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => el.placeholder = t(el.dataset.i18nPh));
+  document.querySelectorAll('[data-i18n-title]').forEach(el => el.title = t(el.dataset.i18nTitle));
+  renderLangs();
+  // динамические области: статус архива и таблица
+  const fl = $('foundlabel');
+  if (fl) { fl.textContent = fl.classList.contains('ready') ? t('foundReady') : t('foundEmpty'); }
+  if (typeof loadCatalog === 'function') loadCatalog();
+}
+function renderLangs() {
+  const nav = $('langs');
+  nav.innerHTML = '';
+  for (const l of LANGS) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = l;
+    if (l === LANG) b.classList.add('cur');
+    b.onclick = () => setLang(l);
+    nav.appendChild(b);
+    if (l !== LANGS[LANGS.length - 1]) { const s = document.createElement('span'); s.className = 'sep'; s.textContent = '|'; nav.appendChild(s); }
+  }
+}
+
+const msg = (tt, cls) => $('msg').innerHTML = `<div class="msg ${cls}">${tt}</div>`;
 let enableDelete = false;
 let registryHost = '';
+let serverLang = 'ru'; // язык по умолчанию с сервера (DEFAULT_LANGUAGE)
 
 // clipboard API недоступен на http вне localhost — запасной путь
 async function copyText(t) {
@@ -213,8 +358,8 @@ async function copyText(t) {
 
 async function copyPull(repo, tag) {
   const cmd = `docker pull ${registryHost}/${repo}${tag ? ':' + tag : ''}`;
-  try { await copyText(cmd); msg('Скопировано: <code>' + esc(cmd) + '</code>', 'ok'); }
-  catch (e) { msg('Не удалось скопировать: ' + esc(e.message || e), 'error'); }
+  try { await copyText(cmd); msg(t('copied', esc(cmd)), 'ok'); }
+  catch (e) { msg(t('copyFail', esc(e.message || e)), 'error'); }
 }
 
 // POST с прогрессом отправки (fetch его не умеет)
@@ -227,7 +372,7 @@ function xhrPost(url, fd, onProgress) {
       try { resolve(JSON.parse(xhr.responseText)); }
       catch { reject(new Error('HTTP ' + xhr.status)); }
     };
-    xhr.onerror = () => reject(new Error('ошибка сети'));
+    xhr.onerror = () => reject(new Error(t('netErr')));
     xhr.send(fd);
   });
 }
@@ -235,29 +380,30 @@ function xhrPost(url, fd, onProgress) {
 async function loadCatalog() {
   try {
     const r = await fetch('/api/catalog', {cache: 'no-store'});
-    if (!r.ok) { msg('Реестр недоступен (код ' + r.status + ')', 'error'); return; }
+    if (!r.ok) { msg(t('catalogDown', r.status), 'error'); return; }
     const j = await r.json();
     enableDelete = !!j.enableDelete;
     registryHost = j.registryHost;
+    if (LANGS.includes(j.language) && !localStorage.getItem('t2r-lang')) { serverLang = j.language; setLang(j.language); }
     $('host').textContent = j.registryHost;
     $('count').textContent = j.repos.length;
     const tb = $('tbody');
     tb.innerHTML = '';
     if (!j.repos.length) {
-      tb.innerHTML = '<tr><td colspan="3" style="color:var(--text-3)">Реестр пуст — загрузите первый tar ниже</td></tr>';
+      tb.innerHTML = `<tr><td colspan="3" style="color:var(--text-3)">${t('emptyReg')}</td></tr>`;
       return;
     }
     for (const repo of j.repos) {
       const tr = document.createElement('tr');
       tr.dataset.search = (repo.name + ' ' + (repo.tags || []).join(' ')).toLowerCase();
-      const tags = (repo.tags || []).map(t => {
+      const tags = (repo.tags || []).map(x => {
         const del = enableDelete
-          ? `<button class="del" data-repo="${esc(repo.name)}" data-tag="${esc(t)}" title="Удалить метку">×</button>`
+          ? `<button class="del" data-repo="${esc(repo.name)}" data-tag="${esc(x)}" title="${t('delTitle')}">×</button>`
           : '';
-        return `<span class="tag" data-repo="${esc(repo.name)}" data-tag="${esc(t)}" title="Скопировать docker pull">${esc(t)}${del}</span>`;
+        return `<span class="tag" data-repo="${esc(repo.name)}" data-tag="${esc(x)}" title="${t('tagTitle')}">${esc(x)}${del}</span>`;
       }).join('');
-      tr.innerHTML = `<td class="repo"><span class="repocell">${esc(repo.name)}<button type="button" class="usepath" data-repo="${esc(repo.name)}" title="Подставить этот путь в форму загрузки">↓</button></span></td><td><div class="tags">${tags || '<span style="color:var(--text-3)">нет меток</span>'}</div></td>`
-        + `<td><button class="copy" data-repo="${esc(repo.name)}" title="Скопировать docker pull (latest)">copy pull</button></td>`;
+      tr.innerHTML = `<td class="repo"><span class="repocell">${esc(repo.name)}<button type="button" class="usepath" data-repo="${esc(repo.name)}" title="${t('usepathTitle')}">↓</button></span></td><td><div class="tags">${tags || `<span style="color:var(--text-3)">${t('noTags')}</span>`}</div></td>`
+        + `<td><button class="copy" data-repo="${esc(repo.name)}" title="${t('copyPullTitle')}">copy pull</button></td>`;
       tb.appendChild(tr);
     }
     tb.querySelectorAll('.copy').forEach(b => b.onclick = () => copyPull(b.dataset.repo, ''));
@@ -269,19 +415,19 @@ async function loadCatalog() {
     tb.querySelectorAll('.tag').forEach(el => el.onclick = () => copyPull(el.dataset.repo, el.dataset.tag));
     tb.querySelectorAll('.del').forEach(b => b.onclick = ev => { ev.stopPropagation(); deleteTag(b.dataset.repo, b.dataset.tag); });
     applyFilter();
-  } catch (e) { msg('Не удалось опросить реестр: ' + esc(e.message || e), 'error'); }
+  } catch (e) { msg(t('pollFail', esc(e.message || e)), 'error'); }
 }
 
 async function deleteTag(repo, tag) {
-  if (!confirm(`Удалить метку «${tag}» у ${repo}?\nМанифест будет помечен удалённым; место освободит только сборка мусора реестра.`)) return;
+  if (!confirm(t('delConfirm', tag, repo))) return;
   const fd = new FormData();
   fd.append('repo', repo); fd.append('tag', tag);
   try {
     const r = await fetch('/api/delete', { method: 'POST', body: fd });
     const j = await r.json();
     if (j.ok) { msg(esc(j.message), 'ok'); loadCatalog(); }
-    else msg(esc(j.error || 'ошибка удаления'), 'error');
-  } catch (e) { msg('Ошибка сети: ' + esc(e.message || e), 'error'); }
+    else msg(esc(j.error || t('delFail')), 'error');
+  } catch (e) { msg(t('netErrShort', esc(e.message || e)), 'error'); }
 }
 
 $('filter').addEventListener('input', applyFilter);
@@ -294,14 +440,14 @@ function applyFilter() {
 $('file').addEventListener('change', async () => {
   const f = $('file').files[0];
   $('foundchips').innerHTML = '';
-  $('foundlabel').textContent = 'Читаю архив…';
+  $('foundlabel').textContent = t('reading');
   $('foundlabel').classList.remove('ready');
   if (!f) return;
   // на время чтения архива закрыть выбор файла и кнопку загрузки
   lockForm(true);
   const fd = new FormData();
   fd.append('file', f);
-  msg('Читаю архив… <span id="inspct"></span>', 'info');
+  msg(t('reading') + ' <span id="inspct"></span>', 'info');
   try {
     const j = await xhrPost('/api/inspect', fd, p => {
       const el = $('inspct'); if (el) el.textContent = Math.round(p * 100) + '%';
@@ -315,7 +461,7 @@ $('file').addEventListener('change', async () => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'tag';
-        b.title = 'Добавить в метки: ' + rt;
+        b.title = t('addTitle', rt);
         b.textContent = rt;
         b.onclick = () => {
           if (!$('repo').value) $('repo').value = name;
@@ -327,16 +473,16 @@ $('file').addEventListener('change', async () => {
       // путь всегда берём из архива — так разделитель точно «/», а не «-»
       const [firstName] = j.repoTags[0].split(':');
       $('repo').value = firstName;
-      $('foundlabel').textContent = 'Метки в архиве — нажмите, чтобы добавить:';
+      $('foundlabel').textContent = t('foundReady');
       $('foundlabel').classList.add('ready');
       $('foundwrap').classList.remove('hidden');
     } else {
-      $('foundlabel').textContent = 'Метки в архиве не найдены — укажите путь и метки ниже вручную';
+      $('foundlabel').textContent = t('foundNone');
       $('foundlabel').classList.add('ready');
     }
   } catch (e) {
-    $('foundlabel').textContent = 'Не удалось прочитать архив: ' + (e.message || e);
-    msg('Не удалось прочитать архив: ' + esc(e.message || e), 'error');
+    $('foundlabel').textContent = t('readFail', e.message || e);
+    msg(t('readFail', esc(e.message || e)), 'error');
   } finally {
     lockForm(false);
   }
@@ -361,9 +507,9 @@ function renderTags() {
   for (const t of selectedTags) {
     const chip = document.createElement('span');
     chip.className = 'chip';
-    chip.innerHTML = `<span>${esc(t)}</span><button type="button" class="del" title="Убрать метку">×</button>`;
+    chip.innerHTML = `<span>${esc(x)}</span><button type="button" class="del" title="${t('chipDel')}">×</button>`;
     chip.querySelector('.del').onclick = () => {
-      selectedTags = selectedTags.filter(x => x !== t);
+      selectedTags = selectedTags.filter(y => y !== x);
       renderTags();
       syncFoundChips();
     };
@@ -414,7 +560,7 @@ $('upl').addEventListener('submit', async ev => {
     const nameFromArchive = firstFound.textContent.split(':')[0];
     if ($('repo').value && !$('repo').value.includes('/') && nameFromArchive.includes('/')) {
       $('repo').value = nameFromArchive;
-      msg('Путь в реестре поправлен на путь из архива: <code>' + esc(nameFromArchive) + '</code>', 'info');
+      msg(t('fixedPath', esc(nameFromArchive)), 'info');
     }
   }
   const btn = $('btn'), prog = $('prog'), bar = $('progbar');
@@ -423,7 +569,7 @@ $('upl').addEventListener('submit', async ev => {
   btn.disabled = true;
   $('file').disabled = true; // пока идёт загрузка, файл менять нельзя
   busyCount = 1; // отсюда до конца — «занято» именно загрузкой
-  btn.innerHTML = '<span class="spinner"></span>Загружаю… 0%';
+  btn.innerHTML = `<span class="spinner"></span>${t('uploading', '0')}`;
   prog.classList.remove('hidden'); bar.style.width = '0%';
   const fd = new FormData();
   fd.append('file', $('file').files[0]);
@@ -433,28 +579,30 @@ $('upl').addEventListener('submit', async ev => {
     const j = await xhrPost('/api/upload', fd, p => {
       bar.style.width = Math.round(p * 100) + '%';
       btn.innerHTML = p < 1
-        ? `<span class="spinner"></span>Загружаю… ${Math.round(p * 100)}%`
-        : '<span class="spinner"></span>Пушу в реестр…';
+        ? `<span class="spinner"></span>${t('uploading', Math.round(p * 100))}`
+        : `<span class="spinner"></span>${t('pushing')}`;
     });
     if (j.ok) {
-      msg('Загружено: ' + esc(j.message), 'ok');
+      msg(t('uploaded', esc(j.message)), 'ok');
       // чистим форму, чтобы случайно не загрузить тот же образ второй раз
       $('file').value = '';
       $('repo').value = '';
       selectedTags = []; renderTags();
       $('foundchips').innerHTML = '';
-      $('foundlabel').textContent = 'Метки в архиве — появятся после чтения архива';
+      $('foundlabel').textContent = t('foundEmpty');
       $('foundlabel').classList.remove('ready');
       loadCatalog();
     }
-    else msg(esc(j.error || 'неизвестная ошибка'), 'error');
-  } catch (e) { msg('Ошибка сети: ' + esc(e.message || e), 'error'); }
+    else msg(esc(j.error || t('unknownErr')), 'error');
+  } catch (e) { msg(t('netErrShort', esc(e.message || e)), 'error'); }
   busyCount = 0;
-  btn.disabled = false; btn.textContent = 'Загрузить';
+  btn.disabled = false; btn.textContent = t('uploadBtn');
   $('file').disabled = false;
   prog.classList.add('hidden');
 });
 
+// старт: cookie → серверный DEFAULT_LANGUAGE (прилетит из /api/catalog) → ru
+setLang(LANG);
 loadCatalog();
 </script>
 </body>

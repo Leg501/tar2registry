@@ -24,6 +24,7 @@ A simple web UI for a private Docker registry (Registry v2): **a browsable catal
 | `ENABLE_DELETE` | `true` — разрешить удаление меток в UI | `false` |
 | `MAX_UPLOAD_GB` | лимит размера tar | `5` |
 | `REGISTRY_TLS_VERIFY` | `true` — проверять TLS-сертификат реестра (https) | `false` |
+| `DEFAULT_LANGUAGE` | язык интерфейса по умолчанию: `ru`, `en`, `de`, `es`, `zh` (переключатель в шапке запоминает выбор) | `ru` |
 
 Загрузка идёт по одной за раз (tar целиком буферизуется на диск контейнера в `/tmp`); при больших образах вынесите `/tmp` в volume.
 
@@ -81,6 +82,7 @@ A lightweight web UI for a private Docker registry (Docker Registry API v2): **a
 | `ENABLE_DELETE` | `true` to allow deleting tags from the UI | `false` |
 | `MAX_UPLOAD_GB` | upload size limit | `5` |
 | `REGISTRY_TLS_VERIFY` | `true` to verify the registry's TLS certificate (https) | `false` |
+| `DEFAULT_LANGUAGE` | default UI language: `ru`, `en`, `de`, `es`, `zh` (the header switcher remembers the choice) | `ru` |
 
 Uploads run one at a time (the tar is fully buffered to the container's `/tmp`); mount a volume at `/tmp` for large images.
 
