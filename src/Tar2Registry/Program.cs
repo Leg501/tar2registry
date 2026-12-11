@@ -853,7 +853,14 @@ app.MapPost("/api/inspect", async (HttpContext ctx) =>
 {
     if (!ctx.Request.HasFormContentType)
         return Results.Json(new { error = Msg(ctx, "noFile") }, statusCode: 400);
-    var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+    if (ctx.Request.ContentLength > maxUploadBytes + 1024 * 1024)
+        return Results.Json(new { error = Msg(ctx, "tooBig", maxUploadGb) }, statusCode: 413);
+    IFormCollection form;
+    try { form = await ctx.Request.ReadFormAsync(ctx.RequestAborted); }
+    catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+    {
+        return Results.Json(new { error = Msg(ctx, "tooBig", maxUploadGb) }, statusCode: 413);
+    }
     var file = form.Files["file"];
     if (file is null || file.Length == 0) return Results.Json(new { error = Msg(ctx, "noFile") }, statusCode: 400);
     try
@@ -889,6 +896,8 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
 {
     if (!ctx.Request.HasFormContentType)
         return Results.Json(new { error = Msg(ctx, "needFileRepo") }, statusCode: 400);
+    if (ctx.Request.ContentLength > maxUploadBytes + 1024 * 1024)
+        return Results.Json(new { error = Msg(ctx, "tooBig", maxUploadGb) }, statusCode: 413);
     if (!await uploadGate.WaitAsync(0))
         return Results.Json(new { error = Msg(ctx, "busy") }, statusCode: 409);
     var tmp = Path.Combine(uploadTmpDir, "t2r-" + Guid.NewGuid() + ".tar");
@@ -1148,6 +1157,10 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
             return TagFailureResult(errorText, partial ? 207 : 500);
         }
         return Results.Json(new { ok = true, message = Msg(ctx, "loaded", repo, string.Join(", ", tags)), succeededTags, failedTags = Array.Empty<object>() });
+    }
+    catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+    {
+        return Results.Json(new { error = Msg(ctx, "tooBig", maxUploadGb) }, statusCode: 413);
     }
     catch (OperationCanceledException)
     {
