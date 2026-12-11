@@ -92,12 +92,15 @@ label:first-of-type{margin-top:0}
 input[type=text]{width:100%;padding:6px 12px;border-radius:var(--radius);border:1px solid var(--line);
   background:var(--bg);color:var(--text);font-size:14px}
 input[type=text]:focus{outline:2px solid var(--blue);outline-offset:-1px}
-input[type=file]{color:var(--text-2);width:100%;font-size:13px}
-input[type=file]::file-selector-button{background:var(--btn-gray);color:var(--text);border:1px solid var(--line);
-  border-radius:var(--radius);padding:5px 12px;margin-right:12px;cursor:pointer;font-size:13px;font-weight:500}
-input[type=file]::file-selector-button:hover{background:var(--btn-gray-hover)}
-input[type=file]:disabled::file-selector-button{opacity:.55;cursor:not-allowed}
-input[type=file]:disabled::file-selector-button:hover{background:var(--btn-gray)}
+.filewrap{position:relative;display:flex;align-items:center;gap:12px;min-width:0;min-height:30px}
+.filebutton{display:inline-flex;align-items:center;flex-shrink:0;background:var(--btn-gray);color:var(--text);
+  border:1px solid var(--line);border-radius:var(--radius);padding:5px 12px;cursor:pointer;font-size:13px;font-weight:500;white-space:nowrap}
+.filebutton:hover{background:var(--btn-gray-hover)}
+.filewrap:focus-within .filebutton{outline:2px solid var(--blue);outline-offset:2px}
+.filebutton.disabled{opacity:.55;cursor:not-allowed}
+.filebutton.disabled:hover{background:var(--btn-gray)}
+.filename{color:var(--text-2);font-size:13px;min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fileinput{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .found{font-size:12px;color:var(--text-2);margin:8px 0}
 .found code{background:var(--panel-2);border-radius:6px;padding:2px 6px;color:var(--text)}
 /* путь реестра: адрес хоста показан отдельной «прибитой» частью поля */
@@ -211,7 +214,11 @@ input[type=file]:disabled::file-selector-button:hover{background:var(--btn-gray)
       <form id="upl">
         <div class="fgroup">
           <label for="file" data-i18n="tarFile">Файл tar</label>
-          <input type="file" id="file" accept=".tar,.tar.gz,.tgz" required>
+          <div class="filewrap">
+            <span class="filebutton" id="filebutton" data-i18n="chooseFile">Выберите файл</span>
+            <span class="filename" id="filename" data-i18n="noFileSelected">Файл не выбран</span>
+            <input type="file" class="fileinput" id="file" accept=".tar,.tar.gz,.tgz" required>
+          </div>
         </div>
         <p class="foundwrap" id="foundwrap">
           <span class="foundlabel" id="foundlabel" data-i18n="foundEmpty">Метки в архиве — появятся после чтения архива</span>
@@ -240,7 +247,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 const L10N = {
 ru: {
   pageTitle:'tar2registry — реестр образов', logout:'Выйти', repos:'Репозитории', filter:'Фильтр: имя репозитория или метка, например 2026.11',
-  thRepo:'Репозиторий', thTags:'Метки', uploadTitle:'Загрузить образ из tar', tarFile:'Файл tar',
+  thRepo:'Репозиторий', thTags:'Метки', uploadTitle:'Загрузить образ из tar', tarFile:'Файл tar', chooseFile:'Выберите файл', noFileSelected:'Файл не выбран',
   foundEmpty:'Метки в архиве — появятся после чтения архива', repoPath:'Путь в реестре',
   repoHint:'без адреса и метки; разделитель папок — «/», не «-»', hostPrefix:'реестр/',
   tagsLbl:'Метки', tagsHint:'через Enter или запятую; например latest и 2026.ММ.ДД-коммит',
@@ -259,7 +266,7 @@ ru: {
 },
 en: {
   pageTitle:'tar2registry — image registry', logout:'Sign out', repos:'Repositories', filter:'Filter by repository name or tag, e.g. 2026.11',
-  thRepo:'Repository', thTags:'Tags', uploadTitle:'Upload image from tar', tarFile:'tar file',
+  thRepo:'Repository', thTags:'Tags', uploadTitle:'Upload image from tar', tarFile:'tar file', chooseFile:'Choose file', noFileSelected:'No file selected',
   foundEmpty:'Tags in the archive — shown after the archive is read', repoPath:'Registry path',
   repoHint:'no host or tag; folder separator is «/», not «-»', hostPrefix:'registry/',
   tagsLbl:'Tags', tagsHint:'via Enter or comma; e.g. latest and 2026.MM.DD-commit',
@@ -278,7 +285,7 @@ en: {
 },
 de: {
   pageTitle:'tar2registry — Image-Registry', logout:'Abmelden', repos:'Repositories', filter:'Filter nach Repository-Name oder Tag, z. B. 2026.11',
-  thRepo:'Repository', thTags:'Tags', uploadTitle:'Image aus einem TAR-Archiv hochladen', tarFile:'TAR-Datei',
+  thRepo:'Repository', thTags:'Tags', uploadTitle:'Image aus einem TAR-Archiv hochladen', tarFile:'TAR-Datei', chooseFile:'Datei auswählen', noFileSelected:'Keine Datei ausgewählt',
   foundEmpty:'Tags im Archiv — erscheinen nach dem Einlesen', repoPath:'Registry-Pfad',
   repoHint:'ohne Host und Tag; Ordner-Trennzeichen ist „/“, nicht „-“', hostPrefix:'registry/',
   tagsLbl:'Tags', tagsHint:'per Enter oder Komma; z. B. latest und 2026.MM.TT-commit',
@@ -297,7 +304,7 @@ de: {
 },
 es: {
   pageTitle:'tar2registry — registro de imágenes', logout:'Salir', repos:'Repositorios', filter:'Filtrar por nombre de repositorio o etiqueta, p. ej. 2026.11',
-  thRepo:'Repositorio', thTags:'Etiquetas', uploadTitle:'Subir imagen desde tar', tarFile:'archivo tar',
+  thRepo:'Repositorio', thTags:'Etiquetas', uploadTitle:'Subir imagen desde tar', tarFile:'archivo tar', chooseFile:'Seleccionar archivo', noFileSelected:'Ningún archivo seleccionado',
   foundEmpty:'Etiquetas del archivo — aparecerán tras leerlo', repoPath:'Ruta del registro',
   repoHint:'sin host ni etiqueta; el separador de carpetas es «/», no «-»', hostPrefix:'registro/',
   tagsLbl:'Etiquetas', tagsHint:'con Enter o coma; p. ej. latest y 2026.MM.DD-commit',
@@ -316,7 +323,7 @@ es: {
 },
 zh: {
   pageTitle:'tar2registry — 镜像仓库', logout:'退出', repos:'仓库', filter:'按仓库名或标签筛选，如 2026.11',
-  thRepo:'仓库', thTags:'标签', uploadTitle:'从 tar 上传镜像', tarFile:'tar 文件',
+  thRepo:'仓库', thTags:'标签', uploadTitle:'从 tar 上传镜像', tarFile:'tar 文件', chooseFile:'选择文件', noFileSelected:'未选择文件',
   foundEmpty:'归档文件中的标签 — 读取后显示', repoPath:'仓库路径',
   repoHint:'不含主机和标签；文件夹分隔符是「/」，不是「-」', hostPrefix:'仓库/',
   tagsLbl:'标签', tagsHint:'用 Enter 或逗号分隔；例如 latest 和 2026.MM.DD-commit',
@@ -360,6 +367,7 @@ function setLang(l, persist = true, reload = true) {
   document.querySelectorAll('[data-i18n-aria]').forEach(el => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
   renderLangs();
   setFoundLabel($('foundlabel').dataset.state || 'foundEmpty');
+  syncFileName();
   if (reload) loadCatalog();
 }
 function renderLangs() {
@@ -511,6 +519,7 @@ function parseRepoTag(reference) {
 
 $('file').addEventListener('change', async () => {
   const f = $('file').files[0];
+  syncFileName();
   $('foundchips').innerHTML = '';
   setFoundLabel(f ? 'reading' : 'foundEmpty');
   if (!f) return;
@@ -558,6 +567,15 @@ $('file').addEventListener('change', async () => {
   }
 });
 
+function syncFileName() {
+  const input = $('file'), label = $('filename'), button = $('filebutton');
+  if (!input || !label || !button) return;
+  const f = input.files && input.files[0];
+  label.textContent = f ? f.name : t('noFileSelected');
+  label.title = f ? f.name : '';
+  button.classList.toggle('disabled', input.disabled);
+}
+
 // форма занята, пока читается архив ИЛИ идёт загрузка — блокировка общая
 let busyCount = 0;
 function lockForm(on) {
@@ -565,6 +583,7 @@ function lockForm(on) {
   if (busyCount < 0) busyCount = 0;
   $('file').disabled = busyCount > 0;
   $('btn').disabled = busyCount > 0;
+  syncFileName();
 }
 
 // ——— метки чипами ———
@@ -636,6 +655,7 @@ $('upl').addEventListener('submit', async ev => {
   addTag($('taginput').value); $('taginput').value = '';
   btn.disabled = true;
   $('file').disabled = true; // пока идёт загрузка, файл менять нельзя
+  syncFileName();
   busyCount = 1; // отсюда до конца — «занято» именно загрузкой
   btn.innerHTML = `<span class="spinner"></span>${t('uploading', '0')}`;
   prog.classList.remove('hidden'); bar.style.width = '0%';
@@ -654,6 +674,7 @@ $('upl').addEventListener('submit', async ev => {
       msg(t('uploaded', esc(j.message)), 'ok');
       // чистим форму, чтобы случайно не загрузить тот же образ второй раз
       $('file').value = '';
+      syncFileName();
       $('repo').value = '';
       selectedTags = []; renderTags();
       $('foundchips').innerHTML = '';
@@ -665,6 +686,7 @@ $('upl').addEventListener('submit', async ev => {
   busyCount = 0;
   btn.disabled = false; btn.textContent = t('uploadBtn');
   $('file').disabled = false;
+  syncFileName();
   prog.classList.add('hidden');
 });
 
