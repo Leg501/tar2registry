@@ -8,6 +8,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.WebUtilities;
+using ContentDispositionHeaderValueIdentityExtensions = Microsoft.Net.Http.Headers.ContentDispositionHeaderValueIdentityExtensions;
+using HeaderUtilities = Microsoft.Net.Http.Headers.HeaderUtilities;
+using MediaTypeHeaderValue = Microsoft.Net.Http.Headers.MediaTypeHeaderValue;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -26,6 +30,29 @@ var maxUploadBytesValue = maxUploadGb * 1024 * 1024 * 1024;
 if (!double.IsFinite(maxUploadBytesValue) || maxUploadBytesValue <= 0 || maxUploadBytesValue > long.MaxValue - 1024d * 1024)
     throw new InvalidOperationException("MAX_UPLOAD_GB must be positive, finite and within the supported request-size range");
 var maxUploadBytes = (long)maxUploadBytesValue;
+var maxExpandedSetting = Environment.GetEnvironmentVariable("MAX_EXPANDED_UPLOAD_GB");
+var maxExpandedGb = maxUploadBytes > long.MaxValue / 4
+    ? (long.MaxValue - 1024d * 1024) / (1024d * 1024 * 1024)
+    : maxUploadGb * 4;
+if (!string.IsNullOrWhiteSpace(maxExpandedSetting)
+    && !double.TryParse(maxExpandedSetting, NumberStyles.Float, CultureInfo.InvariantCulture, out maxExpandedGb))
+    throw new InvalidOperationException("MAX_EXPANDED_UPLOAD_GB must be a positive number with '.' as the decimal separator");
+var maxExpandedBytesValue = maxExpandedGb * 1024 * 1024 * 1024;
+if (!double.IsFinite(maxExpandedBytesValue) || maxExpandedBytesValue <= 0 || maxExpandedBytesValue > long.MaxValue - 1024d * 1024)
+    throw new InvalidOperationException("MAX_EXPANDED_UPLOAD_GB must be positive, finite and within the supported archive-size range");
+var maxExpandedBytes = (long)maxExpandedBytesValue;
+const long maxManifestBytes = 16 * 1024 * 1024;
+var uploadTimeoutSetting = Environment.GetEnvironmentVariable("UPLOAD_TIMEOUT_SECONDS");
+var uploadTimeoutSeconds = 7200;
+if (!string.IsNullOrWhiteSpace(uploadTimeoutSetting)
+    && !int.TryParse(uploadTimeoutSetting, NumberStyles.Integer, CultureInfo.InvariantCulture, out uploadTimeoutSeconds))
+    throw new InvalidOperationException("UPLOAD_TIMEOUT_SECONDS must be an integer between 1 and 86400");
+if (uploadTimeoutSeconds <= 0 || uploadTimeoutSeconds > 86400)
+    throw new InvalidOperationException("UPLOAD_TIMEOUT_SECONDS must be an integer between 1 and 86400");
+var uploadTimeout = TimeSpan.FromSeconds(uploadTimeoutSeconds);
+var uploadTmpDir = Path.GetFullPath(Environment.GetEnvironmentVariable("UPLOAD_TMPDIR") ?? Path.GetTempPath());
+try { Directory.CreateDirectory(uploadTmpDir); }
+catch (Exception ex) { throw new InvalidOperationException($"UPLOAD_TMPDIR '{uploadTmpDir}' cannot be created or is not writable", ex); }
 var skopeoPath = Environment.GetEnvironmentVariable("SKOPEO_PATH") ?? "skopeo";
 var registryHost = registryUrl.Contains("//") ? registryUrl.Split("//", 2)[1] : registryUrl;
 // язык интерфейса: DEFAULT_LANGUAGE=ru|en|de|es|zh (по умолчанию ru); пользователь может переопределить cookie t2r-lang
@@ -53,6 +80,10 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["busy"] = "уже идёт другая загрузка — дождитесь её окончания",
         ["needFileRepo"] = "нужны файл и путь в реестре",
         ["tooBig"] = "файл больше {0} ГБ",
+        ["expandedTooBig"] = "размер архива после распаковки больше {0} ГБ",
+        ["manifestTooLarge"] = "manifest.json больше {0} МБ",
+        ["uploadTimeout"] = "загрузка превысила допустимое время ({0} с)",
+        ["uploadCleanupFailed"] = "процесс загрузки не завершился; новые загрузки временно недоступны",
         ["badRepo"] = "некорректный путь в реестре: только строчные буквы, цифры и разделители . _ - /",
         ["badTag"] = "некорректная метка «{0}»: буквы, цифры, . _ - до 128 символов",
         ["deleteOff"] = "удаление отключено (ENABLE_DELETE=false)",
@@ -80,6 +111,10 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["busy"] = "another upload is in progress — wait for it to finish",
         ["needFileRepo"] = "file and registry path are required",
         ["tooBig"] = "file is larger than {0} GB",
+        ["expandedTooBig"] = "expanded archive size is larger than {0} GB",
+        ["manifestTooLarge"] = "manifest.json is larger than {0} MB",
+        ["uploadTimeout"] = "upload exceeded the allowed time ({0} s)",
+        ["uploadCleanupFailed"] = "the upload process did not stop; new uploads are temporarily unavailable",
         ["badRepo"] = "invalid registry path: lowercase letters, digits and separators . _ - / only",
         ["badTag"] = "invalid tag \"{0}\": letters, digits, . _ - up to 128 characters",
         ["deleteOff"] = "delete is disabled (ENABLE_DELETE=false)",
@@ -107,6 +142,10 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["busy"] = "ein anderer Upload läuft bereits — bitte warten",
         ["needFileRepo"] = "Datei und Registry-Pfad sind erforderlich",
         ["tooBig"] = "Datei größer als {0} GB",
+        ["expandedTooBig"] = "Größe des entpackten Archivs ist größer als {0} GB",
+        ["manifestTooLarge"] = "manifest.json ist größer als {0} MB",
+        ["uploadTimeout"] = "Upload überschreitet die zulässige Zeit ({0} s)",
+        ["uploadCleanupFailed"] = "Der Upload-Prozess wurde nicht beendet; neue Uploads sind vorübergehend nicht verfügbar",
         ["badRepo"] = "ungültiger Registry-Pfad: nur Kleinbuchstaben, Ziffern und Trennzeichen . _ - /",
         ["badTag"] = "ungültiges Tag „{0}“: Buchstaben, Ziffern, . _ - bis 128 Zeichen",
         ["deleteOff"] = "Löschen ist deaktiviert (ENABLE_DELETE=false)",
@@ -134,6 +173,10 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["busy"] = "ya hay otra carga en curso — espere a que termine",
         ["needFileRepo"] = "se requieren archivo y ruta del registro",
         ["tooBig"] = "el archivo supera {0} GB",
+        ["expandedTooBig"] = "el tamaño del archivo descomprimido supera {0} GB",
+        ["manifestTooLarge"] = "manifest.json supera {0} MB",
+        ["uploadTimeout"] = "la carga superó el tiempo permitido ({0} s)",
+        ["uploadCleanupFailed"] = "el proceso de carga no terminó; las nuevas cargas no están disponibles temporalmente",
         ["badRepo"] = "ruta del registro no válida: solo minúsculas, dígitos y separadores . _ - /",
         ["badTag"] = "etiqueta «{0}» no válida: letras, dígitos, . _ - hasta 128 caracteres",
         ["deleteOff"] = "eliminación desactivada (ENABLE_DELETE=false)",
@@ -161,6 +204,10 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["busy"] = "已有另一个上传在进行 — 请等待其完成",
         ["needFileRepo"] = "需要文件和仓库路径",
         ["tooBig"] = "文件大于 {0} GB",
+        ["expandedTooBig"] = "解压后的归档文件大小大于 {0} GB",
+        ["manifestTooLarge"] = "manifest.json 大于 {0} MB",
+        ["uploadTimeout"] = "上传超过允许时限（{0} 秒）",
+        ["uploadCleanupFailed"] = "上传进程未结束；新上传暂时不可用",
         ["badRepo"] = "仓库路径不正确：只能使用小写字母、数字和分隔符 . _ - /",
         ["badTag"] = "标签「{0}」不正确：字母、数字、. _ -，最多 128 个字符",
         ["deleteOff"] = "删除功能已禁用 (ENABLE_DELETE=false)",
@@ -318,6 +365,176 @@ IResult? ManifestResolveError(HttpContext ctx, (string? Digest, string[]? Aliase
     return Results.Json(new { error = text }, statusCode: statusCode);
 }
 
+async Task<long> CopyLimitedAsync(Stream source, Stream destination, long limit, CancellationToken cancellationToken)
+{
+    var buffer = new byte[81920];
+    long total = 0;
+    int read;
+    while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
+    {
+        total += read;
+        if (total > limit) throw new UploadTooLargeException();
+        await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+    }
+    return total;
+}
+
+async Task<string> ReadSmallTextAsync(Stream source, CancellationToken cancellationToken)
+{
+    try
+    {
+        using var ms = new MemoryStream();
+        await CopyLimitedAsync(source, ms, 64 * 1024, cancellationToken);
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+    catch (UploadTooLargeException)
+    {
+        throw new InvalidDataException("Form field is too large");
+    }
+}
+
+// Multipart читается потоком: файл пишется сразу в итоговый временный tar, без промежуточной копии формы.
+async Task<(long FileBytes, string? Repo, string? TagValue, bool HasFile, bool DuplicateFile)> ReadUploadMultipartAsync(
+    HttpContext ctx, string tmpPath, CancellationToken cancellationToken)
+{
+    string? boundary = null;
+    try
+    {
+        if (MediaTypeHeaderValue.TryParse(ctx.Request.ContentType, out var mediaType))
+            boundary = mediaType.Boundary.ToString();
+    }
+    catch (FormatException) { return (0, null, null, false, false); }
+    if (string.IsNullOrEmpty(boundary)) return (0, null, null, false, false);
+
+    var reader = new MultipartReader(boundary, ctx.Request.Body)
+    {
+        HeadersLengthLimit = 16 * 1024,
+        BodyLengthLimit = maxUploadBytes + 1024 * 1024
+    };
+
+    long fileBytes = 0;
+    string? repo = null;
+    string? tagValue = null;
+    var hasFile = false;
+    var duplicateFile = false;
+    MultipartSection? section;
+    while ((section = await reader.ReadNextSectionAsync(cancellationToken)) is not null)
+    {
+        var disposition = section.GetContentDispositionHeader();
+        if (disposition is null)
+        {
+            await section.Body.CopyToAsync(Stream.Null, cancellationToken);
+            continue;
+        }
+
+        var name = HeaderUtilities.RemoveQuotes(disposition.Name).ToString();
+        if (ContentDispositionHeaderValueIdentityExtensions.IsFileDisposition(disposition))
+        {
+            if (name != "file")
+            {
+                await section.Body.CopyToAsync(Stream.Null, cancellationToken);
+                continue;
+            }
+            if (hasFile)
+            {
+                duplicateFile = true;
+                await section.Body.CopyToAsync(Stream.Null, cancellationToken);
+                continue;
+            }
+
+            hasFile = true;
+            await using var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous);
+            fileBytes = await CopyLimitedAsync(section.Body, fs, maxUploadBytes, cancellationToken);
+        }
+        else if (ContentDispositionHeaderValueIdentityExtensions.IsFormDisposition(disposition))
+        {
+            var value = await ReadSmallTextAsync(section.Body, cancellationToken);
+            if (name == "repo") repo = value;
+            else if (name == "tag") tagValue = value;
+        }
+        else
+        {
+            await section.Body.CopyToAsync(Stream.Null, cancellationToken);
+        }
+    }
+    return (fileBytes, repo, tagValue, hasFile, duplicateFile);
+}
+
+// Читает RepoTags из seekable-потока архива. Возвращает null, если manifest.json отсутствует.
+async Task<List<string>?> ReadRepoTagsAsync(Stream stream, CancellationToken cancellationToken)
+{
+    if (!stream.CanSeek) throw new InvalidDataException("Archive stream is not seekable");
+    stream.Position = 0;
+    var head = new byte[2];
+    await stream.ReadExactlyAsync(head, cancellationToken);
+    stream.Position = 0;
+    var isGzip = head[0] == 0x1f && head[1] == 0x8b;
+    await using var gz = isGzip ? new GZipStream(stream, CompressionMode.Decompress) : null;
+    await using var counting = new CountingStream(isGzip ? gz! : stream, maxExpandedBytes);
+    await using var tar = new TarReader(counting);
+    TarEntry? entry;
+    while ((entry = await tar.GetNextEntryAsync(false, cancellationToken)) is not null)
+    {
+        if (entry.EntryType != TarEntryType.RegularFile || entry.Name.TrimStart('.', '/') != "manifest.json")
+            continue;
+        if (entry.Length > maxManifestBytes) throw new ManifestTooLargeException();
+
+        using var entryData = entry.DataStream!;
+        using var manifestStream = new MemoryStream();
+        try { await CopyLimitedAsync(entryData, manifestStream, maxManifestBytes, cancellationToken); }
+        catch (UploadTooLargeException) { throw new ManifestTooLargeException(); }
+        manifestStream.Position = 0;
+        using var doc = JsonDocument.Parse(manifestStream);
+        var tags = new List<string>();
+        var root = doc.RootElement;
+        var items = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToList() : [root];
+        foreach (var item in items)
+            if (item.TryGetProperty("RepoTags", out var rt) && rt.ValueKind == JsonValueKind.Array)
+                foreach (var tg in rt.EnumerateArray())
+                    tags.Add(tg.GetString() ?? string.Empty);
+        return tags;
+    }
+    return null;
+}
+
+async Task ValidateExpandedSizeAsync(string path, CancellationToken cancellationToken)
+{
+    await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous);
+    var head = new byte[2];
+    await fs.ReadExactlyAsync(head, cancellationToken);
+    fs.Position = 0;
+    var isGzip = head[0] == 0x1f && head[1] == 0x8b;
+    if (!isGzip)
+    {
+        if (fs.Length > maxExpandedBytes) throw new ExpandedArchiveTooLargeException();
+        return;
+    }
+    await using var gz = new GZipStream(fs, CompressionMode.Decompress);
+    await using var counting = new CountingStream(gz, maxExpandedBytes);
+    await counting.CopyToAsync(Stream.Null, 81920, cancellationToken);
+}
+
+void DeleteTempFile(string? path)
+{
+    if (string.IsNullOrWhiteSpace(path)) return;
+    try { File.Delete(path); }
+    catch (Exception ex) { app.Logger.LogError(ex, "Failed to delete temporary file {TempPath}", path); }
+}
+
+bool UploadTimedOut(HttpContext ctx, CancellationTokenSource timeoutCts) =>
+    timeoutCts.IsCancellationRequested && !ctx.RequestAborted.IsCancellationRequested;
+
+string FormatGoDuration(TimeSpan remaining)
+{
+    var totalSeconds = (long)Math.Ceiling(remaining.TotalSeconds);
+    if (totalSeconds <= 0) return "0s";
+    if (totalSeconds < 3600) return $"{totalSeconds}s";
+    var hours = totalSeconds / 3600;
+    var minutes = totalSeconds % 3600 / 60;
+    var seconds = totalSeconds % 60;
+    return $"{hours}h{minutes}m{seconds}s";
+}
+
 IResult Html(string body) => Results.Content(body, "text/html; charset=utf-8");
 
 var LoginDict = new Dictionary<string, (string Title, string Heading, string Hint, string Error, string Placeholder, string Button, string HtmlLang)>()
@@ -471,30 +688,17 @@ app.MapPost("/api/inspect", async (HttpContext ctx) =>
     {
         // Kestrel уже забуферизовал тело на диск — читаем поток напрямую, без копии в RAM
         await using var fs = file.OpenReadStream();
-        var head = new byte[2];
-        await fs.ReadExactlyAsync(head);
-        fs.Position = 0;
-        var isGzip = head[0] == 0x1f && head[1] == 0x8b;
-        await using var gz = isGzip ? new GZipStream(fs, CompressionMode.Decompress) : null;
-        await using var tar = new TarReader(isGzip ? gz! : fs);
-        TarEntry? entry;
-        while ((entry = await tar.GetNextEntryAsync()) is not null)
-        {
-            if (entry.EntryType == TarEntryType.RegularFile && entry.Name.TrimStart('.', '/') == "manifest.json")
-            {
-                using var s = entry.DataStream!;
-                using var doc = await JsonDocument.ParseAsync(s);
-                var tags = new List<string>();
-                var root = doc.RootElement;
-                var items = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToList() : [root];
-                foreach (var item in items)
-                    if (item.TryGetProperty("RepoTags", out var rt) && rt.ValueKind == JsonValueKind.Array)
-                        foreach (var tg in rt.EnumerateArray())
-                            tags.Add(tg.GetString() ?? "");
-                return Results.Json(new { repoTags = tags });
-            }
-        }
-        return Results.Json(new { error = Msg(ctx, "noManifest") }, statusCode: 400);
+        var tags = await ReadRepoTagsAsync(fs, ctx.RequestAborted);
+        if (tags is null) return Results.Json(new { error = Msg(ctx, "noManifest") }, statusCode: 400);
+        return Results.Json(new { repoTags = tags });
+    }
+    catch (ExpandedArchiveTooLargeException)
+    {
+        return Results.Json(new { error = Msg(ctx, "expandedTooBig", maxExpandedGb) }, statusCode: 413);
+    }
+    catch (ManifestTooLargeException)
+    {
+        return Results.Json(new { error = Msg(ctx, "manifestTooLarge", maxManifestBytes / 1024 / 1024) }, statusCode: 413);
     }
     catch (OperationCanceledException) { return Results.StatusCode(499); }
     catch (Exception ex)
@@ -513,43 +717,96 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
         return Results.Json(new { error = Msg(ctx, "needFileRepo") }, statusCode: 400);
     if (!await uploadGate.WaitAsync(0))
         return Results.Json(new { error = Msg(ctx, "busy") }, statusCode: 409);
-    var tmp = Path.Combine(Path.GetTempPath(), "t2r-" + Guid.NewGuid() + ".tar");
+    var tmp = Path.Combine(uploadTmpDir, "t2r-" + Guid.NewGuid() + ".tar");
     string? authFile = null;
+    var processStillRunning = false;
+    var uploadStarted = DateTimeOffset.UtcNow;
+    using var timeoutCts = new CancellationTokenSource(uploadTimeout);
+    using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, timeoutCts.Token);
     try
     {
-        var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
-        var file = form.Files["file"];
-        var repo = form["repo"].ToString().Trim().Trim('/');
+        Directory.CreateDirectory(uploadTmpDir);
+        (long FileBytes, string? Repo, string? TagValue, bool HasFile, bool DuplicateFile) parsed;
+        try { parsed = await ReadUploadMultipartAsync(ctx, tmp, linkedCts.Token); }
+        catch (UploadTooLargeException)
+        {
+            return Results.Json(new { error = Msg(ctx, "tooBig", maxUploadGb) }, statusCode: 413);
+        }
+        catch (InvalidDataException)
+        {
+            return Results.Json(new { error = Msg(ctx, "needFileRepo") }, statusCode: 400);
+        }
+
+        var repo = (parsed.Repo ?? string.Empty).Trim().Trim('/');
         // метки через запятую или пробел: "latest, 2026.11.25-faf0f72"
-        var tags = form["tag"].ToString()
+        var tags = (parsed.TagValue ?? string.Empty)
             .Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.Ordinal)
             .ToList();
         if (tags.Count == 0) tags.Add("latest");
-        if (file is null || file.Length == 0 || repo == "")
+        if (!parsed.HasFile || parsed.DuplicateFile || parsed.FileBytes == 0 || repo == "")
             return Results.Json(new { error = Msg(ctx, "needFileRepo") }, statusCode: 400);
-        if (file.Length > maxUploadBytes)
-            return Results.Json(new { error = Msg(ctx, "tooBig", maxUploadGb) }, statusCode: 400);
         if (!repoRx.IsMatch(repo))
             return Results.Json(new { error = Msg(ctx, "badRepo") }, statusCode: 400);
         foreach (var tag in tags)
             if (!tagRx.IsMatch(tag))
                 return Results.Json(new { error = Msg(ctx, "badTag", tag) }, statusCode: 400);
+        if (UploadTimedOut(ctx, timeoutCts))
+            return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
 
-        await using (var fs = File.Create(tmp)) await file.CopyToAsync(fs, ctx.RequestAborted);
+        // Preflight по уже записанному временному файлу: размер manifest.json и полный распакованный размер.
+        try
+        {
+            await using var archive = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous);
+            var repoTags = await ReadRepoTagsAsync(archive, linkedCts.Token);
+            if (repoTags is null) return Results.Json(new { error = Msg(ctx, "noManifest") }, statusCode: 400);
+            await ValidateExpandedSizeAsync(tmp, linkedCts.Token);
+        }
+        catch (ExpandedArchiveTooLargeException)
+        {
+            return Results.Json(new { error = Msg(ctx, "expandedTooBig", maxExpandedGb) }, statusCode: 413);
+        }
+        catch (ManifestTooLargeException)
+        {
+            return Results.Json(new { error = Msg(ctx, "manifestTooLarge", maxManifestBytes / 1024 / 1024) }, statusCode: 413);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or JsonException)
+        {
+            return Results.Json(new { error = Msg(ctx, "badTar", ex.Message) }, statusCode: 400);
+        }
+        if (UploadTimedOut(ctx, timeoutCts))
+            return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
 
         // креды — во временный authfile, а не в командную строку (видна в ps)
         if (authHeader != null)
         {
-            authFile = Path.Combine(Path.GetTempPath(), "t2r-auth-" + Guid.NewGuid() + ".json");
-            await File.WriteAllTextAsync(authFile, JsonSerializer.Serialize(new
+            authFile = Path.Combine(uploadTmpDir, "t2r-auth-" + Guid.NewGuid() + ".json");
+            var authOptions = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                BufferSize = 4096,
+                Options = FileOptions.Asynchronous
+            };
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                authOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            await using var authStream = new FileStream(authFile, authOptions);
+            var authJson = JsonSerializer.Serialize(new
             {
                 auths = new Dictionary<string, object> { [registryHost] = new { auth = authHeader } }
-            }));
+            });
+            await authStream.WriteAsync(Encoding.UTF8.GetBytes(authJson), linkedCts.Token);
         }
 
         foreach (var tag in tags)
         {
+            if (UploadTimedOut(ctx, timeoutCts))
+                return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
+            var remaining = uploadStarted + uploadTimeout - DateTimeOffset.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+                return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
+
             var psi = new ProcessStartInfo
             {
                 FileName = skopeoPath,
@@ -557,9 +814,11 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
                 RedirectStandardError = true,
                 RedirectStandardOutput = false, // stdout skopeo идёт в лог контейнера
             };
-            // skopeo также складывает большие временные файлы в /tmp, а не только в /var/tmp
+            psi.ArgumentList.Add("--command-timeout");
+            psi.ArgumentList.Add(FormatGoDuration(remaining));
+            // skopeo также складывает большие временные файлы в настроенный uploadTmpDir, а не только в /var/tmp
             psi.ArgumentList.Add("--tmpdir");
-            psi.ArgumentList.Add(Path.GetTempPath());
+            psi.ArgumentList.Add(uploadTmpDir);
             psi.ArgumentList.Add("copy");
             psi.ArgumentList.Add($"--dest-tls-verify={(registryTlsVerify ? "true" : "false")}");
             if (authFile != null) { psi.ArgumentList.Add("--dest-authfile"); psi.ArgumentList.Add(authFile); }
@@ -568,31 +827,100 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
             using var p = Process.Start(psi)!;
             // читать stderr параллельно с ожиданием, иначе буфер pipe переполнится и процесс зависнет
             var errTask = p.StandardError.ReadToEndAsync();
+            string err;
             try
             {
-                await p.WaitForExitAsync(ctx.RequestAborted);
+                await p.WaitForExitAsync(linkedCts.Token);
+                using var drainCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                err = await errTask.WaitAsync(drainCts.Token);
             }
             catch (OperationCanceledException)
             {
-                try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
+                var timedOut = UploadTimedOut(ctx, timeoutCts);
+                if (!p.HasExited)
+                {
+                    try { p.Kill(entireProcessTree: true); }
+                    catch (Exception ex)
+                    {
+                        if (!p.HasExited)
+                        {
+                            processStillRunning = true;
+                            app.Logger.LogError(ex, "Failed to kill skopeo process for {Repo}:{Tag}", repo, tag);
+                        }
+                    }
+                }
+                if (!p.HasExited)
+                {
+                    try
+                    {
+                        using var killCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                        await p.WaitForExitAsync(killCts.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        processStillRunning = true;
+                        app.Logger.LogError("Skopeo process for {Repo}:{Tag} did not exit within 10 seconds after Kill", repo, tag);
+                    }
+                    catch (Exception ex)
+                    {
+                        processStillRunning = true;
+                        app.Logger.LogError(ex, "Failed while waiting for skopeo process for {Repo}:{Tag} to exit", repo, tag);
+                    }
+                }
+                if (processStillRunning)
+                    return Results.Json(new { error = Msg(ctx, "uploadCleanupFailed") }, statusCode: 500);
+
+                try
+                {
+                    using var drainCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    _ = await errTask.WaitAsync(drainCts.Token);
+                }
+                catch (Exception ex)
+                {
+                    app.Logger.LogError(ex, "Failed to drain skopeo stderr for {Repo}:{Tag}", repo, tag);
+                    return Results.Json(new { error = Msg(ctx, "uploadCleanupFailed") }, statusCode: 500);
+                }
+
+                if (timedOut)
+                    return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
                 throw;
             }
-            var err = await errTask;
+            catch (Exception ex)
+            {
+                app.Logger.LogError(ex, "Failed to read skopeo stderr for {Repo}:{Tag}", repo, tag);
+                return Results.Json(new { error = Msg(ctx, "uploadCleanupFailed") }, statusCode: 500);
+            }
+            if (UploadTimedOut(ctx, timeoutCts))
+                return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
             if (p.ExitCode != 0)
                 return Results.Json(new { error = $"skopeo ({repo}:{tag}): " + err[^Math.Min(err.Length, 800)..] }, statusCode: 500);
         }
         return Results.Json(new { ok = true, message = Msg(ctx, "loaded", repo, string.Join(", ", tags)) });
     }
-    catch (OperationCanceledException) { return Results.StatusCode(499); }
+    catch (OperationCanceledException)
+    {
+        if (processStillRunning)
+            return Results.Json(new { error = Msg(ctx, "uploadCleanupFailed") }, statusCode: 500);
+        if (UploadTimedOut(ctx, timeoutCts))
+            return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
+        return Results.StatusCode(499);
+    }
     catch (Exception ex)
     {
         return Results.Json(new { error = ex.Message }, statusCode: 500);
     }
     finally
     {
-        try { File.Delete(tmp); } catch { }
-        if (authFile != null) try { File.Delete(authFile); } catch { }
-        uploadGate.Release();
+        DeleteTempFile(tmp);
+        DeleteTempFile(authFile);
+        if (processStillRunning)
+        {
+            app.Logger.LogError("Upload gate was not released because a skopeo process is still running");
+        }
+        else
+        {
+            uploadGate.Release();
+        }
     }
 }).DisableAntiforgery();
 
@@ -657,3 +985,49 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 
 app.Run();
+
+// Поток только для чтения и последовательного подсчёта распакованных байтов.
+sealed class CountingStream(Stream inner, long limit) : Stream
+{
+    private long _count;
+
+    public override bool CanRead => inner.CanRead;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position
+    {
+        get => _count;
+        set => throw new NotSupportedException();
+    }
+
+    private int Add(int read)
+    {
+        if (read <= 0) return read;
+        _count += read;
+        if (_count > limit) throw new ExpandedArchiveTooLargeException();
+        return read;
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => Add(inner.Read(buffer, offset, count));
+    public override int Read(Span<byte> buffer) => Add(inner.Read(buffer));
+    public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        Add(await inner.ReadAsync(buffer, offset, count, cancellationToken));
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+        Add(await inner.ReadAsync(buffer, cancellationToken));
+    public override void Flush() => inner.Flush();
+    public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) inner.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+sealed class UploadTooLargeException : Exception { }
+sealed class ExpandedArchiveTooLargeException : Exception { }
+sealed class ManifestTooLargeException : Exception { }

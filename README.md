@@ -111,6 +111,9 @@ docker pull registry.example.com/team/backend:2026.12.11
 | `APP_PASSWORD` | Password for the web UI. Empty disables authentication and is not recommended. | Empty |
 | `ENABLE_DELETE` | Enables manifest deletion by digest after a preview of all related tags. **Every listed tag is deleted with the manifest.** | `false` |
 | `MAX_UPLOAD_GB` | Maximum input archive size in GiB. Use `.` as the decimal separator. | `5` |
+| `MAX_EXPANDED_UPLOAD_GB` | Maximum size after gzip decompression. `manifest.json` is additionally limited to 16 MiB. | `4 × MAX_UPLOAD_GB` |
+| `UPLOAD_TIMEOUT_SECONDS` | Deadline for receiving the archive and all skopeo copies, in seconds (1–86400). Passed to skopeo as `--command-timeout`. | `7200` |
+| `UPLOAD_TMPDIR` | Directory for the streamed upload, auth file, and skopeo `--tmpdir`. Created at startup if missing. | System temp directory (`/tmp` in the container) |
 | `REGISTRY_TLS_VERIFY` | Verify the registry certificate for skopeo uploads. | `false` |
 | `DEFAULT_LANGUAGE` | Initial UI language: `ru`, `en`, `de`, `es`, or `zh`. | `ru` |
 | `SKOPEO_PATH` | Path to the skopeo executable. | `skopeo` (`/usr/bin/skopeo` in the container) |
@@ -131,20 +134,24 @@ environment:
 
 ## Temporary storage
 
-Uploads require more free space than the archive itself:
+The upload endpoint streams the multipart file directly to one temporary tar in `UPLOAD_TMPDIR`; it does not keep a second backend copy. Skopeo uses the same directory for its working files and may decompress gzip content there.
 
-- multipart request buffering and the destination temporary tar may coexist;
-- gzip content is expanded during processing;
-- skopeo creates additional temporary files in the configured temporary directory.
+Plan free space conservatively as:
 
-For large images, mount a sufficiently large writable volume at `/tmp`:
+```text
+compressed upload size + expanded archive size + skopeo working space
+```
+
+With the defaults, that worst case is larger than `MAX_UPLOAD_GB + MAX_EXPANDED_UPLOAD_GB` (for example, more than 25 GiB), plus a safety margin. For large images, mount a sufficiently large volume at the configured directory:
 
 ```yaml
+environment:
+  UPLOAD_TMPDIR: /tmp
 volumes:
   - upload-tmp:/tmp
 ```
 
-Uploads are processed one at a time. Ensure that the volume is writable by the non-root container user.
+Uploads are processed one at a time. A named volume avoids host ownership setup; a bind-mounted host directory must be writable by the non-root container user. When the upload deadline expires, the skopeo process tree is killed and awaited before cleanup; if it does not stop, the error is logged and subsequent uploads remain blocked until restart.
 
 ## Security notes
 

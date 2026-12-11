@@ -11,7 +11,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine
 RUN apk add --no-cache skopeo
 WORKDIR /app
 COPY --from=build /out .
-ENV ASPNETCORE_URLS=http://+:8000 SKOPEO_PATH=/usr/bin/skopeo
+ENV ASPNETCORE_URLS=http://+:8000 SKOPEO_PATH=/usr/bin/skopeo UPLOAD_TMPDIR=/tmp
 USER app
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
