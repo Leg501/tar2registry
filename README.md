@@ -89,9 +89,10 @@ docker save registry.example.com/team/backend:2026.12.11 | gzip > backend.tar.gz
 In the web UI:
 
 1. Select the archive.
-2. Check the suggested registry path and tags.
-3. Add custom tags if needed.
-4. Click **Upload**.
+2. If it contains multiple images, choose the image to upload.
+3. Check the suggested registry path and tags.
+4. Add custom tags if needed.
+5. Click **Upload**.
 
 The source registry, including a port, is removed from archive references. For example, `registry.example:5000/team/backend:stable` becomes repository `team/backend` with tag `stable` in the destination registry.
 
@@ -164,7 +165,7 @@ Uploads are processed one at a time. A named volume avoids host ownership setup;
 ## Limitations
 
 - Input must be a `docker save` archive containing `manifest.json`; OCI archives are not supported.
-- Use archives containing **one image**. Multi-image archives produced by `docker save imageA imageB` are not currently supported.
+- Multi-image archives (`docker save imageA imageB`) are supported by selecting one image in the UI; the API uses `sourceIndex` and passes `docker-archive:<path>:@<index>` to skopeo. One upload still publishes one selected image.
 - When uploading several tags, a later failure can leave earlier tags already published. Check the catalog after an error.
 - Only catalog pagination is followed; tag-list pagination is not yet implemented.
 - Deletion is **manifest deletion by digest**, not isolated untagging. A preview shows the digest and every related tag before confirmation; deleting the manifest deletes all listed tags. The expected digest and related-tag set are checked again before deletion to detect changes since the preview. The preview rejects paginated tag lists rather than risking an incomplete alias list. Disk space is reclaimed only after registry garbage collection.
