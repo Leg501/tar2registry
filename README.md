@@ -168,8 +168,8 @@ Uploads are processed one at a time. A named volume avoids host ownership setup;
 - Input must be a `docker save` archive containing `manifest.json`; OCI archives are not supported.
 - Multi-image archives (`docker save imageA imageB`) are supported by selecting one image in the UI; the API uses `sourceIndex` and passes `docker-archive:<path>:@<index>` to skopeo. One upload still publishes one selected image.
 - When uploading several tags, each tag is copied separately. A partial failure returns HTTP `207` with `succeededTags` and per-tag `failedTags`; the UI shows a warning, keeps the form for retry, and refreshes the catalog. The upload deadline still applies to the whole operation.
-- Only catalog pagination is followed; tag-list pagination is not yet implemented.
-- Deletion is **manifest deletion by digest**, not isolated untagging. A preview shows the digest and every related tag before confirmation; deleting the manifest deletes all listed tags. The expected digest and related-tag set are checked again before deletion to detect changes since the preview. The preview rejects paginated tag lists rather than risking an incomplete alias list. Disk space is reclaimed only after registry garbage collection.
+- Pagination is followed for both the catalog and `/tags/list`, including relative and absolute same-origin `Link` values. Cross-origin or malformed links, link cycles, and more than 1000 pages are treated as upstream errors; Basic credentials are never sent outside the configured registry.
+- Deletion is **manifest deletion by digest**, not isolated untagging. A preview shows the digest and every related tag before confirmation; deleting the manifest deletes all listed tags. The expected digest and related-tag set are checked again before deletion to detect changes since the preview. All pages of the tag list are read before building the alias set, and any page failure cancels the preview instead of returning an incomplete list. Disk space is reclaimed only after registry garbage collection.
 
 ## Development
 
