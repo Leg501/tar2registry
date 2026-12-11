@@ -109,7 +109,7 @@ docker pull registry.example.com/team/backend:2026.12.11
 | `REGISTRY_USER` | Optional username for Basic authentication. | Empty |
 | `REGISTRY_PASSWORD` | Password for the upstream registry. | Empty |
 | `APP_PASSWORD` | Password for the web UI. Empty disables authentication and is not recommended. | Empty |
-| `ENABLE_DELETE` | Enables manifest deletion by digest. **All tags pointing to that manifest may be affected.** | `false` |
+| `ENABLE_DELETE` | Enables manifest deletion by digest after a preview of all related tags. **Every listed tag is deleted with the manifest.** | `false` |
 | `MAX_UPLOAD_GB` | Maximum input archive size in GiB. Use `.` as the decimal separator. | `5` |
 | `REGISTRY_TLS_VERIFY` | Verify the registry certificate for skopeo uploads. | `false` |
 | `DEFAULT_LANGUAGE` | Initial UI language: `ru`, `en`, `de`, `es`, or `zh`. | `ru` |
@@ -160,7 +160,7 @@ Uploads are processed one at a time. Ensure that the volume is writable by the n
 - Use archives containing **one image**. Multi-image archives produced by `docker save imageA imageB` are not currently supported.
 - When uploading several tags, a later failure can leave earlier tags already published. Check the catalog after an error.
 - Only catalog pagination is followed; tag-list pagination is not yet implemented.
-- Deletion is **manifest deletion by digest**, not isolated untagging. Other tags referencing the same digest may also be removed. Disk space is reclaimed only after registry garbage collection.
+- Deletion is **manifest deletion by digest**, not isolated untagging. A preview shows the digest and every related tag before confirmation; deleting the manifest deletes all listed tags. The expected digest and related-tag set are checked again before deletion to detect changes since the preview. The preview rejects paginated tag lists rather than risking an incomplete alias list. Disk space is reclaimed only after registry garbage collection.
 
 ## Development
 
