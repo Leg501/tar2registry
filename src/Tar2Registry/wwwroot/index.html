@@ -248,10 +248,10 @@ ru: {
   copied:'Скопировано: <code>{0}</code>', copyFail:'Не удалось скопировать: {0}', netErr:'ошибка сети',
   catalogDown:'Реестр недоступен (код {0})', pollFail:'Не удалось опросить реестр: {0}',
   emptyReg:'Реестр пуст — загрузите первый tar ниже', noTags:'нет меток',
-  delTitle:'Удалить метку', tagTitle:'Скопировать docker pull', usepathTitle:'Подставить этот путь в форму загрузки',
+  delTitle:'Удалить манифест', tagTitle:'Скопировать docker pull', usepathTitle:'Подставить этот путь в форму загрузки',
   copyPullTitle:'Скопировать docker pull (latest)', copyPullBtn:'Копировать pull', addTitle:'Добавить в метки: {0}', chipDel:'Убрать метку',
-  delConfirm:'Удалить метку «{0}» у {1}?\nМанифест будет помечен удалённым; место освободит только сборка мусора реестра.',
-  delFail:'ошибка удаления', netErrShort:'Ошибка сети: {0}', reading:'Читаю архив…',
+  delConfirm:'Удалить манифест {2}?\nРепозиторий: {1}\nВыбранная метка: {0}\nМетки с тем же digest: {3}\n\nБудут удалены манифест и все перечисленные метки. Место освободит только сборка мусора реестра.',
+  delChecking:'Проверяю digest и связанные метки…', delFail:'ошибка удаления', netErrShort:'Ошибка сети: {0}', reading:'Читаю архив…',
   readFail:'Не удалось прочитать архив: {0}', foundReady:'Метки в архиве — нажмите, чтобы добавить:',
   foundNone:'Метки в архиве не найдены — укажите путь и метки ниже вручную',
   fixedPath:'Путь в реестре поправлен на путь из архива: <code>{0}</code>',
@@ -267,10 +267,10 @@ en: {
   copied:'Copied: <code>{0}</code>', copyFail:'Could not copy: {0}', netErr:'network error',
   catalogDown:'Registry unreachable (status {0})', pollFail:'Could not query registry: {0}',
   emptyReg:'Registry is empty — upload the first tar below', noTags:'no tags',
-  delTitle:'Delete tag', tagTitle:'Copy docker pull', usepathTitle:'Put this path into the upload form',
+  delTitle:'Delete manifest', tagTitle:'Copy docker pull', usepathTitle:'Put this path into the upload form',
   copyPullTitle:'Copy docker pull (latest)', copyPullBtn:'Copy pull', addTitle:'Add tag: {0}', chipDel:'Remove tag',
-  delConfirm:'Delete tag "{0}" from {1}?\nThe manifest will be marked for deletion; only registry garbage collection frees the space.',
-  delFail:'delete failed', netErrShort:'Network error: {0}', reading:'Reading archive…',
+  delConfirm:'Delete manifest {2}?\nRepository: {1}\nSelected tag: {0}\nTags with the same digest: {3}\n\nThe manifest and every listed tag will be deleted. Only registry garbage collection frees the space.',
+  delChecking:'Checking digest and related tags…', delFail:'delete failed', netErrShort:'Network error: {0}', reading:'Reading archive…',
   readFail:'Could not read archive: {0}', foundReady:'Tags in the archive — click to add:',
   foundNone:'No tags found in the archive — set the path and tags below manually',
   fixedPath:'Registry path corrected to the archive path: <code>{0}</code>',
@@ -286,10 +286,10 @@ de: {
   copied:'Kopiert: <code>{0}</code>', copyFail:'Kopieren fehlgeschlagen: {0}', netErr:'Netzwerkfehler',
   catalogDown:'Registry nicht erreichbar (Status {0})', pollFail:'Registry-Abfrage fehlgeschlagen: {0}',
   emptyReg:'Registry ist leer — unten das erste TAR-Archiv hochladen', noTags:'keine Tags',
-  delTitle:'Tag löschen', tagTitle:'docker pull kopieren', usepathTitle:'Diesen Pfad in das Formular einsetzen',
+  delTitle:'Manifest löschen', tagTitle:'docker pull kopieren', usepathTitle:'Diesen Pfad in das Formular einsetzen',
   copyPullTitle:'docker pull kopieren (latest)', copyPullBtn:'Pull kopieren', addTitle:'Tag hinzufügen: {0}', chipDel:'Tag entfernen',
-  delConfirm:'Tag „{0}“ von {1} löschen?\nDas Manifest wird zum Löschen markiert; erst die Registry-Garbage Collection gibt Speicher frei.',
-  delFail:'Löschen fehlgeschlagen', netErrShort:'Netzwerkfehler: {0}', reading:'Archiv wird gelesen…',
+  delConfirm:'Manifest {2} löschen?\nRepository: {1}\nAusgewähltes Tag: {0}\nTags mit demselben Digest: {3}\n\nDas Manifest und alle aufgeführten Tags werden gelöscht. Erst die Registry-Garbage Collection gibt Speicher frei.',
+  delChecking:'Digest und zugehörige Tags werden geprüft…', delFail:'Löschen fehlgeschlagen', netErrShort:'Netzwerkfehler: {0}', reading:'Archiv wird gelesen…',
   readFail:'Archiv konnte nicht gelesen werden: {0}', foundReady:'Tags im Archiv — zum Hinzufügen anklicken:',
   foundNone:'Keine Tags im Archiv gefunden — Pfad und Tags unten manuell angeben',
   fixedPath:'Registry-Pfad an Archiv-Pfad angeglichen: <code>{0}</code>',
@@ -305,10 +305,10 @@ es: {
   copied:'Copiado: <code>{0}</code>', copyFail:'No se pudo copiar: {0}', netErr:'error de red',
   catalogDown:'Registro inaccesible (código {0})', pollFail:'No se pudo consultar el registro: {0}',
   emptyReg:'El registro está vacío — suba el primer tar abajo', noTags:'sin etiquetas',
-  delTitle:'Eliminar etiqueta', tagTitle:'Copiar docker pull', usepathTitle:'Poner esta ruta en el formulario',
+  delTitle:'Eliminar manifiesto', tagTitle:'Copiar docker pull', usepathTitle:'Poner esta ruta en el formulario',
   copyPullTitle:'Copiar docker pull (latest)', copyPullBtn:'Copiar pull', addTitle:'Añadir etiqueta: {0}', chipDel:'Quitar etiqueta',
-  delConfirm:'¿Eliminar la etiqueta «{0}» de {1}?\nEl manifiesto quedará marcado para eliminación; solo la recolección de basura del registro libera el espacio.',
-  delFail:'eliminación fallida', netErrShort:'Error de red: {0}', reading:'Leyendo archivo…',
+  delConfirm:'¿Eliminar el manifiesto {2}?\nRepositorio: {1}\nEtiqueta seleccionada: {0}\nEtiquetas con el mismo digest: {3}\n\nSe eliminarán el manifiesto y todas las etiquetas enumeradas. Solo la recolección de basura del registro libera el espacio.',
+  delChecking:'Comprobando el digest y las etiquetas relacionadas…', delFail:'eliminación fallida', netErrShort:'Error de red: {0}', reading:'Leyendo archivo…',
   readFail:'No se pudo leer el archivo: {0}', foundReady:'Etiquetas del archivo — haga clic para añadir:',
   foundNone:'No se encontraron etiquetas en el archivo — indique ruta y etiquetas manualmente abajo',
   fixedPath:'Ruta del registro corregida para coincidir con la ruta obtenida del archivo: <code>{0}</code>',
@@ -324,10 +324,10 @@ zh: {
   copied:'已复制：<code>{0}</code>', copyFail:'复制失败：{0}', netErr:'网络错误',
   catalogDown:'镜像仓库服务不可达（状态码 {0}）', pollFail:'查询镜像仓库失败：{0}',
   emptyReg:'镜像仓库为空 — 在下方上传第一个 tar 文件', noTags:'无标签',
-  delTitle:'删除标签', tagTitle:'复制 docker pull', usepathTitle:'填入上传表单',
+  delTitle:'删除清单', tagTitle:'复制 docker pull', usepathTitle:'填入上传表单',
   copyPullTitle:'复制 docker pull (latest)', copyPullBtn:'复制 pull', addTitle:'添加标签：{0}', chipDel:'移除标签',
-  delConfirm:'删除 {1} 的标签「{0}」？\n清单将被标记删除；只有对镜像仓库执行垃圾回收才会释放空间。',
-  delFail:'删除失败', netErrShort:'网络错误：{0}', reading:'正在读取归档文件…',
+  delConfirm:'删除清单 {2}？\n仓库：{1}\n所选标签：{0}\n具有相同 digest 的标签：{3}\n\n清单和所有列出的标签都将被删除。只有对镜像仓库执行垃圾回收才会释放空间。',
+  delChecking:'正在检查 digest 和关联标签…', delFail:'删除失败', netErrShort:'网络错误：{0}', reading:'正在读取归档文件…',
   readFail:'无法读取归档文件：{0}', foundReady:'归档文件中的标签 — 点击添加：',
   foundNone:'归档文件中未找到标签 — 请在下方手动填写路径和标签',
   fixedPath:'仓库路径已根据归档文件修正为：<code>{0}</code>',
@@ -460,10 +460,26 @@ async function loadCatalog() {
 }
 
 async function deleteTag(repo, tag) {
-  if (!confirm(t('delConfirm', tag, repo))) return;
-  const fd = new FormData();
-  fd.append('repo', repo); fd.append('tag', tag);
+  msg(t('delChecking'), 'info');
   try {
+    const query = new URLSearchParams({ repo, tag });
+    const previewResponse = await fetch('/api/delete/preview?' + query);
+    const preview = await previewResponse.json();
+    if (!previewResponse.ok) { msg(esc(preview.error || t('delFail')), 'error'); return; }
+
+    const digest = preview.digest || '';
+    const shortDigest = digest.length > 19 ? digest.slice(0, 19) + '…' : digest;
+    const aliases = (preview.aliases || []).join(', ');
+    if (!confirm(t('delConfirm', tag, repo, shortDigest, aliases))) {
+      $('msg').innerHTML = '';
+      return;
+    }
+
+    const fd = new FormData();
+    fd.append('repo', repo);
+    fd.append('tag', tag);
+    fd.append('expectedDigest', digest);
+    for (const alias of preview.aliases || []) fd.append('alias', alias);
     const r = await fetch('/api/delete', { method: 'POST', body: fd });
     const j = await r.json();
     if (j.ok) { msg(esc(j.message), 'ok'); loadCatalog(); }

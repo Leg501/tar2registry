@@ -63,7 +63,13 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["noDigest"] = "реестр не отдал digest",
         ["registryStatus"] = "реестр вернул {0}",
         ["loaded"] = "{0}:{1} загружен в реестр",
-        ["markedDeleted"] = "{0}:{1} помечен удалённым",
+        ["needDigest"] = "не передан ожидаемый digest манифеста",
+        ["digestChanged"] = "метка или манифест изменились — повторите предпросмотр",
+        ["aliasCheckFailed"] = "не удалось проверить связанные метки; удаление отменено",
+        ["aliasListIncomplete"] = "список меток пагинирован: безопасная проверка aliases пока невозможна",
+        ["badAliasPreview"] = "некорректный список связанных меток из предпросмотра",
+        ["aliasChanged"] = "связанные метки изменились — повторите предпросмотр",
+        ["markedDeleted"] = "{0}:{1}: манифест {2} удалён",
         ["catalogUp"] = "{0} репозиториев",
     },
     ["en"] = new()
@@ -84,7 +90,13 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["noDigest"] = "registry did not return a digest",
         ["registryStatus"] = "registry returned {0}",
         ["loaded"] = "{0}:{1} pushed to the registry",
-        ["markedDeleted"] = "{0}:{1} marked for deletion",
+        ["needDigest"] = "expected manifest digest is required",
+        ["digestChanged"] = "the tag or manifest changed — run the preview again",
+        ["aliasCheckFailed"] = "could not verify related tags; deletion cancelled",
+        ["aliasListIncomplete"] = "the tag list is paginated, so all aliases cannot be verified safely yet",
+        ["badAliasPreview"] = "invalid related-tag list from the preview",
+        ["aliasChanged"] = "related tags changed — run the preview again",
+        ["markedDeleted"] = "{0}:{1}: manifest {2} deleted",
         ["catalogUp"] = "{0} repositories",
     },
     ["de"] = new()
@@ -105,7 +117,13 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["noDigest"] = "Registry hat keinen Digest geliefert",
         ["registryStatus"] = "Registry antwortete mit {0}",
         ["loaded"] = "{0}:{1} in die Registry hochgeladen",
-        ["markedDeleted"] = "{0}:{1} zum Löschen markiert",
+        ["needDigest"] = "erwarteter Manifest-Digest fehlt",
+        ["digestChanged"] = "Tag oder Manifest wurde geändert — Vorschau erneut aufrufen",
+        ["aliasCheckFailed"] = "zugehörige Tags konnten nicht geprüft werden; Löschen abgebrochen",
+        ["aliasListIncomplete"] = "Tag-Liste ist paginiert; Aliase können derzeit nicht sicher geprüft werden",
+        ["badAliasPreview"] = "ungültige Liste zugehöriger Tags aus der Vorschau",
+        ["aliasChanged"] = "zugehörige Tags wurden geändert — Vorschau erneut aufrufen",
+        ["markedDeleted"] = "{0}:{1}: Manifest {2} gelöscht",
         ["catalogUp"] = "{0} Repositories",
     },
     ["es"] = new()
@@ -126,7 +144,13 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["noDigest"] = "el registro no devolvió un digest",
         ["registryStatus"] = "el registro devolvió {0}",
         ["loaded"] = "{0}:{1} cargado en el registro",
-        ["markedDeleted"] = "{0}:{1} marcado para eliminación",
+        ["needDigest"] = "falta el digest esperado del manifiesto",
+        ["digestChanged"] = "la etiqueta o el manifiesto cambiaron; repita la vista previa",
+        ["aliasCheckFailed"] = "no se pudieron comprobar las etiquetas relacionadas; eliminación cancelada",
+        ["aliasListIncomplete"] = "la lista de etiquetas está paginada; aún no es posible comprobar todos los aliases con seguridad",
+        ["badAliasPreview"] = "lista inválida de etiquetas relacionadas de la vista previa",
+        ["aliasChanged"] = "las etiquetas relacionadas cambiaron; repita la vista previa",
+        ["markedDeleted"] = "{0}:{1}: manifiesto {2} eliminado",
         ["catalogUp"] = "{0} repositorios",
     },
     ["zh"] = new()
@@ -147,7 +171,13 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["noDigest"] = "镜像仓库服务未返回 digest",
         ["registryStatus"] = "镜像仓库服务返回 {0}",
         ["loaded"] = "{0}:{1} 已推送到镜像仓库",
-        ["markedDeleted"] = "{0}:{1} 已标记删除",
+        ["needDigest"] = "缺少预期的清单 digest",
+        ["digestChanged"] = "标签或清单已发生变化，请重新预览",
+        ["aliasCheckFailed"] = "无法验证关联标签，已取消删除",
+        ["aliasListIncomplete"] = "标签列表已分页，暂时无法安全验证所有别名",
+        ["badAliasPreview"] = "预览中的关联标签列表无效",
+        ["aliasChanged"] = "关联标签已发生变化，请重新预览",
+        ["markedDeleted"] = "{0}:{1}：清单 {2} 已删除",
         ["catalogUp"] = "{0} 个仓库",
     },
 };
@@ -188,6 +218,7 @@ async Task<HttpResponseMessage?> SendOrNull(HttpRequestMessage req)
 
 var repoRx = new Regex(@"^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$", RegexOptions.Compiled);
 var tagRx = new Regex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", RegexOptions.Compiled);
+var digestRx = new Regex(@"^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$", RegexOptions.Compiled);
 
 // возвращает клон корня JSON (документ диспозится) и ссылку на следующую страницу из Link
 async Task<(JsonElement? Body, string? Next)> RegistryGet(string path)
@@ -215,6 +246,76 @@ async Task<(JsonElement? Body, string? Next)> RegistryGet(string path)
                 if (a >= 0 && b > a) next = link[(a + 1)..b];
             }
     return (body, next);
+}
+
+// HEAD не скачивает манифест; Status=null означает сбой сети или timeout.
+async Task<(string? Digest, int? Status)> ManifestDigest(string repo, string reference)
+{
+    using var req = new HttpRequestMessage(HttpMethod.Head, $"{registryUrl}/v2/{repo}/manifests/{reference}");
+    if (authHeader != null) req.Headers.Authorization = new("Basic", authHeader);
+    req.Headers.Accept.ParseAdd("application/vnd.docker.distribution.manifest.v2+json");
+    req.Headers.Accept.ParseAdd("application/vnd.docker.distribution.manifest.list.v2+json");
+    req.Headers.Accept.ParseAdd("application/vnd.oci.image.manifest.v1+json");
+    req.Headers.Accept.ParseAdd("application/vnd.oci.image.index.v1+json");
+    using var resp = await SendOrNull(req);
+    if (resp is null) return (null, null);
+    if (!resp.IsSuccessStatusCode) return (null, (int)resp.StatusCode);
+    var digest = resp.Headers.TryGetValues("Docker-Content-Digest", out var values) ? values.FirstOrDefault() : null;
+    return (digest, (int)resp.StatusCode);
+}
+
+// Определяет digest выбранной метки и все метки с тем же digest. ErrorKey=null только при полной проверке.
+async Task<(string? Digest, string[]? Aliases, int? Status, string? ErrorKey)> ResolveManifestAliases(
+    string repo, string tag, CancellationToken cancellationToken)
+{
+    var current = await ManifestDigest(repo, tag);
+    if (current.Status is null) return (null, null, null, "registryDown");
+    if (current.Status == 404) return (null, null, current.Status, "manifestNotFound");
+    if (current.Status is < 200 or >= 300) return (null, null, current.Status, "registryStatus");
+    if (current.Digest is null) return (null, null, current.Status, "noDigest");
+
+    var (tagsBody, next) = await RegistryGet($"/v2/{repo}/tags/list");
+    if (tagsBody is null) return (null, null, null, "registryDown");
+    if (next is not null) return (null, null, 409, "aliasListIncomplete");
+    if (!tagsBody.Value.TryGetProperty("tags", out var tagsElement) || tagsElement.ValueKind != JsonValueKind.Array)
+        return (null, null, 409, "aliasCheckFailed");
+
+    var tags = tagsElement.EnumerateArray().Select(e => e.GetString())
+        .Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).Distinct(StringComparer.Ordinal).ToArray();
+    if (tags.Length == 0) return (null, null, 409, "aliasCheckFailed");
+
+    var lookups = new (string? Digest, int? Status)[tags.Length];
+    using var sem = new SemaphoreSlim(8);
+    await Task.WhenAll(tags.Select(async (alias, i) =>
+    {
+        await sem.WaitAsync(cancellationToken);
+        try { lookups[i] = await ManifestDigest(repo, alias); }
+        finally { sem.Release(); }
+    }));
+
+    if (lookups.Any(x => x.Status is null)) return (null, null, null, "registryDown");
+    if (lookups.Any(x => x.Status is < 200 or >= 300 || x.Digest is null))
+        return (null, null, 409, "aliasCheckFailed");
+
+    var aliases = tags.Where((_, i) => lookups[i].Digest == current.Digest)
+        .OrderBy(alias => alias == tag ? 0 : 1).ThenBy(alias => alias, StringComparer.Ordinal).ToArray();
+    if (!aliases.Contains(tag)) return (null, null, 409, "digestChanged");
+    return (current.Digest, aliases, current.Status, null);
+}
+
+IResult? ManifestResolveError(HttpContext ctx, (string? Digest, string[]? Aliases, int? Status, string? ErrorKey) resolved)
+{
+    if (resolved.ErrorKey is null) return null;
+    var statusCode = resolved.ErrorKey switch
+    {
+        "manifestNotFound" => 404,
+        "aliasListIncomplete" or "aliasCheckFailed" or "digestChanged" => 409,
+        _ => 502
+    };
+    var text = resolved.ErrorKey == "registryStatus"
+        ? Msg(ctx, resolved.ErrorKey, resolved.Status ?? 0)
+        : Msg(ctx, resolved.ErrorKey);
+    return Results.Json(new { error = text }, statusCode: statusCode);
 }
 
 IResult Html(string body) => Results.Content(body, "text/html; charset=utf-8");
@@ -495,7 +596,21 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
     }
 }).DisableAntiforgery();
 
-// ---------- удаление метки ----------
+// ---------- удаление манифеста с предпросмотром ----------
+
+app.MapGet("/api/delete/preview", async (HttpContext ctx, string? repo, string? tag) =>
+{
+    if (!enableDelete) return Results.Json(new { error = Msg(ctx, "deleteOff") }, statusCode: 403);
+    repo = repo?.Trim('/') ?? "";
+    tag ??= "";
+    if (repo == "" || tag == "") return Results.Json(new { error = Msg(ctx, "needRepoTag") }, statusCode: 400);
+    if (!repoRx.IsMatch(repo) || !tagRx.IsMatch(tag))
+        return Results.Json(new { error = Msg(ctx, "badRepoTag") }, statusCode: 400);
+
+    var resolved = await ResolveManifestAliases(repo, tag, ctx.RequestAborted);
+    if (ManifestResolveError(ctx, resolved) is { } error) return error;
+    return Results.Json(new { repo, tag, digest = resolved.Digest, aliases = resolved.Aliases });
+});
 
 app.MapPost("/api/delete", async (HttpContext ctx) =>
 {
@@ -505,33 +620,35 @@ app.MapPost("/api/delete", async (HttpContext ctx) =>
     var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
     var repo = form["repo"].ToString().Trim('/');
     var tag = form["tag"].ToString();
+    var expectedDigest = form["expectedDigest"].ToString().Trim();
     if (repo == "" || tag == "") return Results.Json(new { error = Msg(ctx, "needRepoTag") }, statusCode: 400);
     if (!repoRx.IsMatch(repo) || !tagRx.IsMatch(tag))
         return Results.Json(new { error = Msg(ctx, "badRepoTag") }, statusCode: 400);
+    if (!digestRx.IsMatch(expectedDigest))
+        return Results.Json(new { error = Msg(ctx, "needDigest") }, statusCode: 400);
+    var expectedAliases = form["alias"].Select(x => (x ?? string.Empty).Trim()).Where(x => x != "").ToArray();
+    if (expectedAliases.Length == 0 || expectedAliases.Any(alias => !tagRx.IsMatch(alias))
+        || !expectedAliases.Contains(tag) || expectedAliases.Distinct(StringComparer.Ordinal).Count() != expectedAliases.Length)
+        return Results.Json(new { error = Msg(ctx, "badAliasPreview") }, statusCode: 400);
 
-    var req = new HttpRequestMessage(HttpMethod.Get, $"{registryUrl}/v2/{repo}/manifests/{tag}");
-    if (authHeader != null) req.Headers.Authorization = new("Basic", authHeader);
-    // docker v2, manifest list, OCI manifest и index — иначе multi-arch/OCI образы не удаляются
-    req.Headers.Accept.ParseAdd("application/vnd.docker.distribution.manifest.v2+json");
-    req.Headers.Accept.ParseAdd("application/vnd.docker.distribution.manifest.list.v2+json");
-    req.Headers.Accept.ParseAdd("application/vnd.oci.image.manifest.v1+json");
-    req.Headers.Accept.ParseAdd("application/vnd.oci.image.index.v1+json");
-    using var resp = await SendOrNull(req);
-    if (resp is null) return Results.Json(new { error = Msg(ctx, "registryDown") }, statusCode: 502);
-    if ((int)resp.StatusCode == 404)
-        return Results.Json(new { error = Msg(ctx, "manifestNotFound") }, statusCode: 404);
-    if (!resp.IsSuccessStatusCode)
-        return Results.Json(new { error = Msg(ctx, "registryStatus", (int)resp.StatusCode) }, statusCode: 502);
-    var digest = resp.Headers.TryGetValues("Docker-Content-Digest", out var vals) ? vals.FirstOrDefault() : null;
-    if (digest is null) return Results.Json(new { error = Msg(ctx, "noDigest") }, statusCode: 502);
+    // Метка и полный набор связанных меток должны совпадать с тем, что пользователь видел в предпросмотре.
+    var resolved = await ResolveManifestAliases(repo, tag, ctx.RequestAborted);
+    if (ManifestResolveError(ctx, resolved) is { } error) return error;
+    if (resolved.Digest != expectedDigest)
+        return Results.Json(new { error = Msg(ctx, "digestChanged") }, statusCode: 409);
+    var aliasesChanged = resolved.Aliases!.Length != expectedAliases.Length
+        || resolved.Aliases.Any(alias => !expectedAliases.Contains(alias, StringComparer.Ordinal));
+    if (aliasesChanged)
+        return Results.Json(new { error = Msg(ctx, "aliasChanged") }, statusCode: 409);
 
-    using var del = new HttpRequestMessage(HttpMethod.Delete, $"{registryUrl}/v2/{repo}/manifests/{digest}");
+    using var del = new HttpRequestMessage(HttpMethod.Delete, $"{registryUrl}/v2/{repo}/manifests/{expectedDigest}");
     if (authHeader != null) del.Headers.Authorization = new("Basic", authHeader);
-    using var resp3 = await SendOrNull(del);
-    if (resp3 is null) return Results.Json(new { error = Msg(ctx, "registryDown") }, statusCode: 502);
-    return resp3.IsSuccessStatusCode
-        ? Results.Json(new { ok = true, message = Msg(ctx, "markedDeleted", repo, tag) })
-        : Results.Json(new { error = Msg(ctx, "registryStatus", (int)resp3.StatusCode) }, statusCode: 502);
+    using var resp = await SendOrNull(del);
+    if (resp is null) return Results.Json(new { error = Msg(ctx, "registryDown") }, statusCode: 502);
+    if ((int)resp.StatusCode == 404) return Results.Json(new { error = Msg(ctx, "digestChanged") }, statusCode: 409);
+    return resp.IsSuccessStatusCode
+        ? Results.Json(new { ok = true, message = Msg(ctx, "markedDeleted", repo, tag, expectedDigest), deletedManifest = expectedDigest })
+        : Results.Json(new { error = Msg(ctx, "registryStatus", (int)resp.StatusCode) }, statusCode: 502);
 }).DisableAntiforgery();
 
 // ---------- статика ----------
