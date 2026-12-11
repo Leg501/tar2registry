@@ -19,6 +19,8 @@ services:
       # MAX_EXPANDED_UPLOAD_GB: "20"
       # общий deadline приёма файла и всех skopeo copy, секунд
       # UPLOAD_TIMEOUT_SECONDS: "7200"
+      # максимум меток за одну загрузку
+      # MAX_UPLOAD_TAGS: "20"
       # каталог временных файлов загрузки; должен совпадать с volume ниже
       UPLOAD_TMPDIR: /tmp
       # проверка TLS у реестра (для https-реестра с валидным сертификатом)

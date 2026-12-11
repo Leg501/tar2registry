@@ -50,6 +50,13 @@ if (!string.IsNullOrWhiteSpace(uploadTimeoutSetting)
 if (uploadTimeoutSeconds <= 0 || uploadTimeoutSeconds > 86400)
     throw new InvalidOperationException("UPLOAD_TIMEOUT_SECONDS must be an integer between 1 and 86400");
 var uploadTimeout = TimeSpan.FromSeconds(uploadTimeoutSeconds);
+var maxUploadTagsSetting = Environment.GetEnvironmentVariable("MAX_UPLOAD_TAGS");
+var maxUploadTags = 20;
+if (!string.IsNullOrWhiteSpace(maxUploadTagsSetting)
+    && !int.TryParse(maxUploadTagsSetting, NumberStyles.Integer, CultureInfo.InvariantCulture, out maxUploadTags))
+    throw new InvalidOperationException("MAX_UPLOAD_TAGS must be an integer between 1 and 1000");
+if (maxUploadTags <= 0 || maxUploadTags > 1000)
+    throw new InvalidOperationException("MAX_UPLOAD_TAGS must be an integer between 1 and 1000");
 var uploadTmpDir = Path.GetFullPath(Environment.GetEnvironmentVariable("UPLOAD_TMPDIR") ?? Path.GetTempPath());
 try { Directory.CreateDirectory(uploadTmpDir); }
 catch (Exception ex) { throw new InvalidOperationException($"UPLOAD_TMPDIR '{uploadTmpDir}' cannot be created or is not writable", ex); }
@@ -84,6 +91,8 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["manifestTooLarge"] = "manifest.json больше {0} МБ",
         ["uploadTimeout"] = "загрузка превысила допустимое время ({0} с)",
         ["uploadCleanupFailed"] = "процесс загрузки не завершился; новые загрузки временно недоступны",
+        ["tooManyTags"] = "слишком много меток: максимум {0}",
+        ["partialLoaded"] = "{0}: загружены метки {1}; не загружены: {2}",
         ["badRepo"] = "некорректный путь в реестре: только строчные буквы, цифры и разделители . _ - /",
         ["badTag"] = "некорректная метка «{0}»: буквы, цифры, . _ - до 128 символов",
         ["badSourceIndex"] = "некорректный индекс образа в архиве",
@@ -116,6 +125,8 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["manifestTooLarge"] = "manifest.json is larger than {0} MB",
         ["uploadTimeout"] = "upload exceeded the allowed time ({0} s)",
         ["uploadCleanupFailed"] = "the upload process did not stop; new uploads are temporarily unavailable",
+        ["tooManyTags"] = "too many tags: maximum {0}",
+        ["partialLoaded"] = "{0}: pushed tags {1}; failed: {2}",
         ["badRepo"] = "invalid registry path: lowercase letters, digits and separators . _ - / only",
         ["badTag"] = "invalid tag \"{0}\": letters, digits, . _ - up to 128 characters",
         ["badSourceIndex"] = "invalid image index in archive",
@@ -148,6 +159,8 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["manifestTooLarge"] = "manifest.json ist größer als {0} MB",
         ["uploadTimeout"] = "Upload überschreitet die zulässige Zeit ({0} s)",
         ["uploadCleanupFailed"] = "Der Upload-Prozess wurde nicht beendet; neue Uploads sind vorübergehend nicht verfügbar",
+        ["tooManyTags"] = "zu viele Tags: maximal {0}",
+        ["partialLoaded"] = "{0}: hochgeladene Tags {1}; fehlgeschlagen: {2}",
         ["badRepo"] = "ungültiger Registry-Pfad: nur Kleinbuchstaben, Ziffern und Trennzeichen . _ - /",
         ["badTag"] = "ungültiges Tag „{0}“: Buchstaben, Ziffern, . _ - bis 128 Zeichen",
         ["badSourceIndex"] = "ungültiger Image-Index im Archiv",
@@ -180,6 +193,8 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["manifestTooLarge"] = "manifest.json supera {0} MB",
         ["uploadTimeout"] = "la carga superó el tiempo permitido ({0} s)",
         ["uploadCleanupFailed"] = "el proceso de carga no terminó; las nuevas cargas no están disponibles temporalmente",
+        ["tooManyTags"] = "demasiadas etiquetas: máximo {0}",
+        ["partialLoaded"] = "{0}: etiquetas subidas {1}; con errores: {2}",
         ["badRepo"] = "ruta del registro no válida: solo minúsculas, dígitos y separadores . _ - /",
         ["badTag"] = "etiqueta «{0}» no válida: letras, dígitos, . _ - hasta 128 caracteres",
         ["badSourceIndex"] = "índice de imagen no válido en el archivo",
@@ -212,6 +227,8 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["manifestTooLarge"] = "manifest.json 大于 {0} MB",
         ["uploadTimeout"] = "上传超过允许时限（{0} 秒）",
         ["uploadCleanupFailed"] = "上传进程未结束；新上传暂时不可用",
+        ["tooManyTags"] = "标签过多：最多 {0} 个",
+        ["partialLoaded"] = "{0}：已上传标签 {1}；失败：{2}",
         ["badRepo"] = "仓库路径不正确：只能使用小写字母、数字和分隔符 . _ - /",
         ["badTag"] = "标签「{0}」不正确：字母、数字、. _ -，最多 128 个字符",
         ["badSourceIndex"] = "归档文件中的镜像索引无效",
@@ -743,6 +760,8 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
     var tmp = Path.Combine(uploadTmpDir, "t2r-" + Guid.NewGuid() + ".tar");
     string? authFile = null;
     var processStillRunning = false;
+    var succeededTags = new List<string>();
+    var failedTags = new List<(string Tag, string Error)>();
     var uploadStarted = DateTimeOffset.UtcNow;
     using var timeoutCts = new CancellationTokenSource(uploadTimeout);
     using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, timeoutCts.Token);
@@ -774,6 +793,8 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
         foreach (var tag in tags)
             if (!tagRx.IsMatch(tag))
                 return Results.Json(new { error = Msg(ctx, "badTag", tag) }, statusCode: 400);
+        if (tags.Count > maxUploadTags)
+            return Results.Json(new { error = Msg(ctx, "tooManyTags", maxUploadTags) }, statusCode: 400);
         var sourceIndex = 0;
         if (!string.IsNullOrWhiteSpace(parsed.SourceIndexValue)
             && !int.TryParse(parsed.SourceIndexValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out sourceIndex))
@@ -834,13 +855,37 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
             await authStream.WriteAsync(Encoding.UTF8.GetBytes(authJson), linkedCts.Token);
         }
 
+        void AddRemainingFailed(string error)
+        {
+            var handled = succeededTags.Count + failedTags.Count;
+            foreach (var remainingTag in tags.Skip(handled)) failedTags.Add((remainingTag, error));
+        }
+
+        IResult TagFailureResult(string errorText, int statusCode) => Results.Json(new
+        {
+            ok = false,
+            partial = succeededTags.Count > 0,
+            succeededTags,
+            failedTags = failedTags.Select(f => new { tag = f.Tag, error = f.Error }).ToList(),
+            error = errorText,
+            message = errorText
+        }, statusCode: statusCode);
+
         foreach (var tag in tags)
         {
             if (UploadTimedOut(ctx, timeoutCts))
-                return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
+            {
+                var timeoutText = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds);
+                AddRemainingFailed(timeoutText);
+                return TagFailureResult(timeoutText, 504);
+            }
             var remaining = uploadStarted + uploadTimeout - DateTimeOffset.UtcNow;
             if (remaining <= TimeSpan.Zero)
-                return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
+            {
+                var timeoutText = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds);
+                AddRemainingFailed(timeoutText);
+                return TagFailureResult(timeoutText, 504);
+            }
 
             var psi = new ProcessStartInfo
             {
@@ -859,7 +904,14 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
             if (authFile != null) { psi.ArgumentList.Add("--dest-authfile"); psi.ArgumentList.Add(authFile); }
             psi.ArgumentList.Add(archiveImageCount == 1 ? $"docker-archive:{tmp}" : $"docker-archive:{tmp}:@{sourceIndex}");
             psi.ArgumentList.Add($"docker://{registryHost}/{repo}:{tag}");
-            using var p = Process.Start(psi)!;
+            Process? startedProcess = null;
+            try { startedProcess = Process.Start(psi); }
+            catch (Exception ex)
+            {
+                failedTags.Add((tag, ex.Message));
+                continue;
+            }
+            using var p = startedProcess!;
             // читать stderr параллельно с ожиданием, иначе буфер pipe переполнится и процесс зависнет
             var errTask = p.StandardError.ReadToEndAsync();
             string err;
@@ -903,7 +955,12 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
                     }
                 }
                 if (processStillRunning)
-                    return Results.Json(new { error = Msg(ctx, "uploadCleanupFailed") }, statusCode: 500);
+                {
+                    var cleanupText = Msg(ctx, "uploadCleanupFailed");
+                    failedTags.Add((tag, cleanupText));
+                    AddRemainingFailed(cleanupText);
+                    return TagFailureResult(cleanupText, 500);
+                }
 
                 try
                 {
@@ -913,31 +970,68 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
                 catch (Exception ex)
                 {
                     app.Logger.LogError(ex, "Failed to drain skopeo stderr for {Repo}:{Tag}", repo, tag);
-                    return Results.Json(new { error = Msg(ctx, "uploadCleanupFailed") }, statusCode: 500);
+                    var cleanupText = Msg(ctx, "uploadCleanupFailed");
+                    failedTags.Add((tag, cleanupText));
+                    AddRemainingFailed(cleanupText);
+                    return TagFailureResult(cleanupText, 500);
                 }
 
                 if (timedOut)
-                    return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
+                {
+                    var timeoutText = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds);
+                    failedTags.Add((tag, timeoutText));
+                    AddRemainingFailed(timeoutText);
+                    return TagFailureResult(timeoutText, 504);
+                }
+                app.Logger.LogWarning(
+                    "Upload aborted by client for {Repo} after {SucceededCount} succeeded and {FailedCount} failed tags; current tag {Tag} did not complete",
+                    repo, succeededTags.Count, failedTags.Count, tag);
                 throw;
             }
             catch (Exception ex)
             {
                 app.Logger.LogError(ex, "Failed to read skopeo stderr for {Repo}:{Tag}", repo, tag);
-                return Results.Json(new { error = Msg(ctx, "uploadCleanupFailed") }, statusCode: 500);
+                var cleanupText = Msg(ctx, "uploadCleanupFailed");
+                failedTags.Add((tag, cleanupText));
+                AddRemainingFailed(cleanupText);
+                return TagFailureResult(cleanupText, 500);
             }
+            if (p.ExitCode == 0) succeededTags.Add(tag);
+            else failedTags.Add((tag, $"skopeo ({repo}:{tag}): " + err[^Math.Min(err.Length, 800)..]));
             if (UploadTimedOut(ctx, timeoutCts))
-                return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
-            if (p.ExitCode != 0)
-                return Results.Json(new { error = $"skopeo ({repo}:{tag}): " + err[^Math.Min(err.Length, 800)..] }, statusCode: 500);
+            {
+                var timeoutText = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds);
+                AddRemainingFailed(timeoutText);
+                return TagFailureResult(timeoutText, 504);
+            }
         }
-        return Results.Json(new { ok = true, message = Msg(ctx, "loaded", repo, string.Join(", ", tags)) });
+        if (failedTags.Count > 0)
+        {
+            var partial = succeededTags.Count > 0;
+            var errorText = partial
+                ? Msg(ctx, "partialLoaded", repo, string.Join(", ", succeededTags), string.Join(", ", failedTags.Select(f => f.Tag)))
+                : failedTags[0].Error;
+            return TagFailureResult(errorText, partial ? 207 : 500);
+        }
+        return Results.Json(new { ok = true, message = Msg(ctx, "loaded", repo, string.Join(", ", tags)), succeededTags, failedTags = Array.Empty<object>() });
     }
     catch (OperationCanceledException)
     {
         if (processStillRunning)
             return Results.Json(new { error = Msg(ctx, "uploadCleanupFailed") }, statusCode: 500);
         if (UploadTimedOut(ctx, timeoutCts))
-            return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
+        {
+            var timeoutText = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds);
+            return Results.Json(new
+            {
+                ok = false,
+                partial = succeededTags.Count > 0,
+                succeededTags,
+                failedTags = failedTags.Select(f => new { tag = f.Tag, error = f.Error }).ToList(),
+                error = timeoutText,
+                message = timeoutText
+            }, statusCode: 504);
+        }
         return Results.StatusCode(499);
     }
     catch (Exception ex)
