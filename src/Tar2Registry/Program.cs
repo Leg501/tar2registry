@@ -107,7 +107,6 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["needDigest"] = "не передан ожидаемый digest манифеста",
         ["digestChanged"] = "метка или манифест изменились — повторите предпросмотр",
         ["aliasCheckFailed"] = "не удалось проверить связанные метки; удаление отменено",
-        ["aliasListIncomplete"] = "список меток пагинирован: безопасная проверка aliases пока невозможна",
         ["badAliasPreview"] = "некорректный список связанных меток из предпросмотра",
         ["aliasChanged"] = "связанные метки изменились — повторите предпросмотр",
         ["markedDeleted"] = "{0}:{1}: манифест {2} удалён",
@@ -141,7 +140,6 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["needDigest"] = "expected manifest digest is required",
         ["digestChanged"] = "the tag or manifest changed — run the preview again",
         ["aliasCheckFailed"] = "could not verify related tags; deletion cancelled",
-        ["aliasListIncomplete"] = "the tag list is paginated, so all aliases cannot be verified safely yet",
         ["badAliasPreview"] = "invalid related-tag list from the preview",
         ["aliasChanged"] = "related tags changed — run the preview again",
         ["markedDeleted"] = "{0}:{1}: manifest {2} deleted",
@@ -175,7 +173,6 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["needDigest"] = "erwarteter Manifest-Digest fehlt",
         ["digestChanged"] = "Tag oder Manifest wurde geändert — Vorschau erneut aufrufen",
         ["aliasCheckFailed"] = "zugehörige Tags konnten nicht geprüft werden; Löschen abgebrochen",
-        ["aliasListIncomplete"] = "Tag-Liste ist paginiert; Aliase können derzeit nicht sicher geprüft werden",
         ["badAliasPreview"] = "ungültige Liste zugehöriger Tags aus der Vorschau",
         ["aliasChanged"] = "zugehörige Tags wurden geändert — Vorschau erneut aufrufen",
         ["markedDeleted"] = "{0}:{1}: Manifest {2} gelöscht",
@@ -209,7 +206,6 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["needDigest"] = "falta el digest esperado del manifiesto",
         ["digestChanged"] = "la etiqueta o el manifiesto cambiaron; repita la vista previa",
         ["aliasCheckFailed"] = "no se pudieron comprobar las etiquetas relacionadas; eliminación cancelada",
-        ["aliasListIncomplete"] = "la lista de etiquetas está paginada; aún no es posible comprobar todos los aliases con seguridad",
         ["badAliasPreview"] = "lista inválida de etiquetas relacionadas de la vista previa",
         ["aliasChanged"] = "las etiquetas relacionadas cambiaron; repita la vista previa",
         ["markedDeleted"] = "{0}:{1}: manifiesto {2} eliminado",
@@ -243,7 +239,6 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["needDigest"] = "缺少预期的清单 digest",
         ["digestChanged"] = "标签或清单已发生变化，请重新预览",
         ["aliasCheckFailed"] = "无法验证关联标签，已取消删除",
-        ["aliasListIncomplete"] = "标签列表已分页，暂时无法安全验证所有别名",
         ["badAliasPreview"] = "预览中的关联标签列表无效",
         ["aliasChanged"] = "关联标签已发生变化，请重新预览",
         ["markedDeleted"] = "{0}:{1}：清单 {2} 已删除",
@@ -275,10 +270,18 @@ app.UseSession();
 
 var http = new HttpClient();
 var authHeader = registryUser != "" ? Convert.ToBase64String(Encoding.UTF8.GetBytes($"{registryUser}:{registryPassword}")) : null;
+var registryBaseUri = new Uri(registryUrl, UriKind.Absolute);
+const int maxRegistryLinkPages = 1000;
 
-async Task<HttpResponseMessage?> SendOrNull(HttpRequestMessage req)
+static bool SameRegistryOrigin(Uri expected, Uri candidate) =>
+    string.Equals(expected.Scheme, candidate.Scheme, StringComparison.OrdinalIgnoreCase)
+    && string.Equals(expected.Host, candidate.Host, StringComparison.OrdinalIgnoreCase)
+    && expected.Port == candidate.Port;
+
+async Task<HttpResponseMessage?> SendOrNull(HttpRequestMessage req, CancellationToken cancellationToken = default)
 {
-    try { return await http.SendAsync(req); }
+    try { return await http.SendAsync(req, cancellationToken); }
+    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
     catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
     {
         return null; // реестр недоступен или не ответил за время HttpClient.Timeout
@@ -289,36 +292,151 @@ var repoRx = new Regex(@"^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*
 var tagRx = new Regex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", RegexOptions.Compiled);
 var digestRx = new Regex(@"^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$", RegexOptions.Compiled);
 
-// возвращает клон корня JSON (документ диспозится) и ссылку на следующую страницу из Link
-async Task<(JsonElement? Body, string? Next)> RegistryGet(string path)
+// Разрешает относительную или абсолютную ссылку и не выпускает запрос за пределы настроенного реестра:
+// Basic credentials отправляются только на тот же scheme/host/port.
+Uri? ResolveRegistryUri(string reference, Uri? relativeTo, out string? error)
 {
-    using var req = new HttpRequestMessage(HttpMethod.Get, registryUrl + path);
+    error = null;
+    if (!Uri.TryCreate(relativeTo ?? registryBaseUri, reference, out var target))
+    {
+        error = "invalidLink";
+        return null;
+    }
+    if (!SameRegistryOrigin(registryBaseUri, target) || target.UserInfo.Length != 0)
+    {
+        error = "crossOriginLink";
+        return null;
+    }
+    return target;
+}
+
+// Разбирает несколько Link values и параметры rel; запятые внутри <...> и кавычек не считаются разделителями.
+static List<(string Url, HashSet<string> Rels)> ParseLinkHeaders(IEnumerable<string> headerValues)
+{
+    var result = new List<(string Url, HashSet<string> Rels)>();
+    foreach (var headerValue in headerValues)
+    {
+        var parts = new List<string>();
+        var start = 0;
+        var inUri = false;
+        var inQuote = false;
+        for (var i = 0; i < headerValue.Length; i++)
+        {
+            var ch = headerValue[i];
+            if (ch == '<' && !inQuote) inUri = true;
+            else if (ch == '>' && !inQuote) inUri = false;
+            else if (ch == '"' && !inUri) inQuote = !inQuote;
+            else if (ch == ',' && !inUri && !inQuote)
+            {
+                parts.Add(headerValue[start..i]);
+                start = i + 1;
+            }
+        }
+        parts.Add(headerValue[start..]);
+
+        foreach (var rawPart in parts)
+        {
+            var part = rawPart.Trim();
+            if (part.Length == 0) continue;
+            var open = part.IndexOf('<');
+            var close = open >= 0 ? part.IndexOf('>', open + 1) : -1;
+            if (open < 0 || close < 0) continue;
+            var url = part[(open + 1)..close].Trim();
+            if (url.Length == 0) continue;
+
+            var rels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var rest = part[(close + 1)..];
+            foreach (var param in rest.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var eq = param.IndexOf('=');
+                if (eq <= 0) continue;
+                if (!param[..eq].Trim().Equals("rel", StringComparison.OrdinalIgnoreCase)) continue;
+                var value = param[(eq + 1)..].Trim();
+                if (value.Length >= 2 && value[0] == '"' && value[^1] == '"') value = value[1..^1];
+                foreach (var rel in value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    rels.Add(rel);
+            }
+            result.Add((url, rels));
+        }
+    }
+    return result;
+}
+
+// Возвращает клон корня JSON, абсолютную ссылку rel="next" и ключ ошибки (null при успехе).
+async Task<(JsonElement? Body, string? Next, string? Error)> RegistryGet(Uri target, CancellationToken cancellationToken)
+{
+    using var req = new HttpRequestMessage(HttpMethod.Get, target);
     if (authHeader != null) req.Headers.Authorization = new("Basic", authHeader);
-    using var resp = await SendOrNull(req);
-    if (resp is null || !resp.IsSuccessStatusCode) return (null, null);
+    using var resp = await SendOrNull(req, cancellationToken);
+    if (resp is null) return (null, null, "registryDown");
+    if (!resp.IsSuccessStatusCode) return (null, null, "registryStatus");
 
     JsonElement body;
     try
     {
-        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cancellationToken));
         body = doc.RootElement.Clone();
     }
-    catch (JsonException) { return (null, null); }
+    catch (JsonException) { return (null, null, "badJson"); }
 
     string? next = null;
-    if (resp.Headers.TryGetValues("Link", out var links))
-        foreach (var link in links)
-            if (link.Contains("rel=\"next\""))
-            {
-                var a = link.IndexOf('<');
-                var b = link.IndexOf('>');
-                if (a >= 0 && b > a) next = link[(a + 1)..b];
-            }
-    return (body, next);
+    if (resp.Headers.TryGetValues("Link", out var linkValues))
+        foreach (var (url, rels) in ParseLinkHeaders(linkValues))
+        {
+            if (!rels.Contains("next")) continue;
+            var resolved = ResolveRegistryUri(url, target, out var linkError);
+            if (resolved is null) return (null, null, linkError);
+            next = resolved.AbsoluteUri;
+            break;
+        }
+    return (body, next, null);
+}
+
+// Идёт по Link rel="next" с лимитом страниц и защитой от циклов. Любая ошибка страницы — ошибка upstream.
+async Task<(List<JsonElement>? Pages, string? Error)> RegistryGetPages(string firstReference, CancellationToken cancellationToken)
+{
+    var pages = new List<JsonElement>();
+    var visited = new HashSet<string>(StringComparer.Ordinal);
+    string? reference = firstReference;
+    while (reference is not null)
+    {
+        if (pages.Count >= maxRegistryLinkPages) return (null, "tooManyPages");
+        var target = ResolveRegistryUri(reference, null, out var resolveError);
+        if (target is null) return (null, resolveError);
+        if (!visited.Add(target.AbsoluteUri)) return (null, "linkCycle");
+        var (body, next, error) = await RegistryGet(target, cancellationToken);
+        if (error is not null) return (null, error);
+        if (body is null) return (null, "registryDown");
+        pages.Add(body.Value);
+        reference = next;
+    }
+    return (pages, null);
+}
+
+// Полный список меток репозитория по всем страницам /tags/list.
+async Task<(List<string>? Tags, string? Error)> RegistryTags(string repo, CancellationToken cancellationToken)
+{
+    var (pages, error) = await RegistryGetPages($"/v2/{repo}/tags/list", cancellationToken);
+    if (pages is null) return (null, error);
+
+    var tags = new List<string>();
+    var seen = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var page in pages)
+    {
+        if (!page.TryGetProperty("tags", out var tagsElement) || tagsElement.ValueKind == JsonValueKind.Null) continue;
+        if (tagsElement.ValueKind != JsonValueKind.Array) return (null, "badJson");
+        foreach (var element in tagsElement.EnumerateArray())
+        {
+            if (element.ValueKind != JsonValueKind.String) continue;
+            var tag = element.GetString();
+            if (!string.IsNullOrEmpty(tag) && seen.Add(tag)) tags.Add(tag);
+        }
+    }
+    return (tags, null);
 }
 
 // HEAD не скачивает манифест; Status=null означает сбой сети или timeout.
-async Task<(string? Digest, int? Status)> ManifestDigest(string repo, string reference)
+async Task<(string? Digest, int? Status)> ManifestDigest(string repo, string reference, CancellationToken cancellationToken)
 {
     using var req = new HttpRequestMessage(HttpMethod.Head, $"{registryUrl}/v2/{repo}/manifests/{reference}");
     if (authHeader != null) req.Headers.Authorization = new("Basic", authHeader);
@@ -326,7 +444,7 @@ async Task<(string? Digest, int? Status)> ManifestDigest(string repo, string ref
     req.Headers.Accept.ParseAdd("application/vnd.docker.distribution.manifest.list.v2+json");
     req.Headers.Accept.ParseAdd("application/vnd.oci.image.manifest.v1+json");
     req.Headers.Accept.ParseAdd("application/vnd.oci.image.index.v1+json");
-    using var resp = await SendOrNull(req);
+    using var resp = await SendOrNull(req, cancellationToken);
     if (resp is null) return (null, null);
     if (!resp.IsSuccessStatusCode) return (null, (int)resp.StatusCode);
     var digest = resp.Headers.TryGetValues("Docker-Content-Digest", out var values) ? values.FirstOrDefault() : null;
@@ -337,28 +455,24 @@ async Task<(string? Digest, int? Status)> ManifestDigest(string repo, string ref
 async Task<(string? Digest, string[]? Aliases, int? Status, string? ErrorKey)> ResolveManifestAliases(
     string repo, string tag, CancellationToken cancellationToken)
 {
-    var current = await ManifestDigest(repo, tag);
+    var current = await ManifestDigest(repo, tag, cancellationToken);
     if (current.Status is null) return (null, null, null, "registryDown");
     if (current.Status == 404) return (null, null, current.Status, "manifestNotFound");
     if (current.Status is < 200 or >= 300) return (null, null, current.Status, "registryStatus");
     if (current.Digest is null) return (null, null, current.Status, "noDigest");
 
-    var (tagsBody, next) = await RegistryGet($"/v2/{repo}/tags/list");
-    if (tagsBody is null) return (null, null, null, "registryDown");
-    if (next is not null) return (null, null, 409, "aliasListIncomplete");
-    if (!tagsBody.Value.TryGetProperty("tags", out var tagsElement) || tagsElement.ValueKind != JsonValueKind.Array)
-        return (null, null, 409, "aliasCheckFailed");
+    var (tags, tagsError) = await RegistryTags(repo, cancellationToken);
+    if (tags is null)
+        return (null, null, null,
+            tagsError is "registryDown" or "registryStatus" or "badJson" ? "registryDown" : "aliasCheckFailed");
+    if (tags.Count == 0) return (null, null, 409, "aliasCheckFailed");
 
-    var tags = tagsElement.EnumerateArray().Select(e => e.GetString())
-        .Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).Distinct(StringComparer.Ordinal).ToArray();
-    if (tags.Length == 0) return (null, null, 409, "aliasCheckFailed");
-
-    var lookups = new (string? Digest, int? Status)[tags.Length];
+    var lookups = new (string? Digest, int? Status)[tags.Count];
     using var sem = new SemaphoreSlim(8);
     await Task.WhenAll(tags.Select(async (alias, i) =>
     {
         await sem.WaitAsync(cancellationToken);
-        try { lookups[i] = await ManifestDigest(repo, alias); }
+        try { lookups[i] = await ManifestDigest(repo, alias, cancellationToken); }
         finally { sem.Release(); }
     }));
 
@@ -378,7 +492,7 @@ IResult? ManifestResolveError(HttpContext ctx, (string? Digest, string[]? Aliase
     var statusCode = resolved.ErrorKey switch
     {
         "manifestNotFound" => 404,
-        "aliasListIncomplete" or "aliasCheckFailed" or "digestChanged" => 409,
+        "aliasCheckFailed" or "digestChanged" => 409,
         _ => 502
     };
     var text = resolved.ErrorKey == "registryStatus"
@@ -677,33 +791,29 @@ app.Use(async (ctx, next) =>
 
 // ---------- витрина ----------
 
-app.MapGet("/api/catalog", async () =>
+app.MapGet("/api/catalog", async (HttpContext ctx) =>
 {
-    // _catalog пагинирован — идём по Link: rel="next"
+    var cancellationToken = ctx.RequestAborted;
+    // _catalog и /tags/list пагинированы — общий helper идёт по Link: rel="next"
+    var (pages, _) = await RegistryGetPages("/v2/_catalog?n=1000", cancellationToken);
+    if (pages is null) return Results.StatusCode(502);
+
     var names = new List<string>();
-    string? path = "/v2/_catalog?n=1000";
-    while (path != null)
-    {
-        var (body, next) = await RegistryGet(path);
-        if (body is null) return Results.StatusCode(502);
-        if (body.Value.TryGetProperty("repositories", out var rs) && rs.ValueKind == JsonValueKind.Array)
+    foreach (var page in pages)
+        if (page.TryGetProperty("repositories", out var rs) && rs.ValueKind == JsonValueKind.Array)
             names.AddRange(rs.EnumerateArray().Select(e => e.GetString()).Where(s => s != null)!);
-        path = next;
-    }
 
     // теги — параллельно, не более 8 запросов к реестру одновременно
-    var tagsByRepo = new List<string?>[names.Count];
+    var tagsByRepo = new List<string>?[names.Count];
     using var sem = new SemaphoreSlim(8);
     await Task.WhenAll(names.Select(async (name, i) =>
     {
-        await sem.WaitAsync();
+        await sem.WaitAsync(cancellationToken);
         try
         {
-            var (tagsResp, _) = await RegistryGet($"/v2/{name}/tags/list");
-            if (tagsResp is null) return; // не выдавать ошибку запроса за репозиторий без меток
-            tagsByRepo[i] = tagsResp.Value.TryGetProperty("tags", out var t) && t.ValueKind == JsonValueKind.Array
-                ? t.EnumerateArray().Select(e => e.GetString()).Where(s => s != null).OrderDescending(StringComparer.Ordinal).ToList()
-                : new List<string?>();
+            var (tags, _) = await RegistryTags(name, cancellationToken);
+            if (tags is null) return; // не выдавать ошибку запроса за репозиторий без меток
+            tagsByRepo[i] = tags.OrderDescending(StringComparer.Ordinal).ToList();
         }
         finally { sem.Release(); }
     }));
@@ -1100,7 +1210,7 @@ app.MapPost("/api/delete", async (HttpContext ctx) =>
 
     using var del = new HttpRequestMessage(HttpMethod.Delete, $"{registryUrl}/v2/{repo}/manifests/{expectedDigest}");
     if (authHeader != null) del.Headers.Authorization = new("Basic", authHeader);
-    using var resp = await SendOrNull(del);
+    using var resp = await SendOrNull(del, ctx.RequestAborted);
     if (resp is null) return Results.Json(new { error = Msg(ctx, "registryDown") }, statusCode: 502);
     if ((int)resp.StatusCode == 404) return Results.Json(new { error = Msg(ctx, "digestChanged") }, statusCode: 409);
     return resp.IsSuccessStatusCode
