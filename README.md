@@ -113,6 +113,7 @@ docker pull registry.example.com/team/backend:2026.12.11
 | `ENABLE_DELETE` | Enables manifest deletion by digest after a preview of all related tags. **Every listed tag is deleted with the manifest.** | `false` |
 | `MAX_UPLOAD_GB` | Maximum input archive size in GiB. Use `.` as the decimal separator. | `5` |
 | `MAX_EXPANDED_UPLOAD_GB` | Maximum size after gzip decompression. `manifest.json` is additionally limited to 16 MiB. | `4 × MAX_UPLOAD_GB` |
+| `MAX_UPLOAD_TAGS` | Maximum number of destination tags in one upload (1–1000). | `20` |
 | `UPLOAD_TIMEOUT_SECONDS` | Deadline for receiving the archive and all skopeo copies, in seconds (1–86400). Passed to skopeo as `--command-timeout`. | `7200` |
 | `UPLOAD_TMPDIR` | Directory for the streamed upload, auth file, and skopeo `--tmpdir`. Created at startup if missing. | System temp directory (`/tmp` in the container) |
 | `REGISTRY_TLS_VERIFY` | Verify the registry certificate for skopeo uploads. | `false` |
@@ -166,7 +167,7 @@ Uploads are processed one at a time. A named volume avoids host ownership setup;
 
 - Input must be a `docker save` archive containing `manifest.json`; OCI archives are not supported.
 - Multi-image archives (`docker save imageA imageB`) are supported by selecting one image in the UI; the API uses `sourceIndex` and passes `docker-archive:<path>:@<index>` to skopeo. One upload still publishes one selected image.
-- When uploading several tags, a later failure can leave earlier tags already published. Check the catalog after an error.
+- When uploading several tags, each tag is copied separately. A partial failure returns HTTP `207` with `succeededTags` and per-tag `failedTags`; the UI shows a warning, keeps the form for retry, and refreshes the catalog. The upload deadline still applies to the whole operation.
 - Only catalog pagination is followed; tag-list pagination is not yet implemented.
 - Deletion is **manifest deletion by digest**, not isolated untagging. A preview shows the digest and every related tag before confirmation; deleting the manifest deletes all listed tags. The expected digest and related-tag set are checked again before deletion to detect changes since the preview. The preview rejects paginated tag lists rather than risking an incomplete alias list. Disk space is reclaimed only after registry garbage collection.
 
