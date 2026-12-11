@@ -46,6 +46,8 @@ services:
       - "5001:8000"
     environment:
       REGISTRY_URL: http://registry:5000
+      # Host shown to users and used in docker pull; keep REGISTRY_URL internal.
+      # REGISTRY_PUBLIC_HOST: registry.example.com:5000
       APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env}
       ENABLE_DELETE: "false"
     volumes:
@@ -70,7 +72,7 @@ docker compose up -d
 
 Open **http://localhost:5001**, sign in, and upload a `docker save` archive.
 
-The registry itself is not published to the host in this example. To pull images from another machine, expose and secure it separately, then use an address reachable from client machines in `REGISTRY_URL`.
+The registry itself is not published to the host in this example. To pull images from another machine, expose and secure it separately, then set `REGISTRY_PUBLIC_HOST` to the address reachable from client machines. Keep `REGISTRY_URL` pointing to the internal registry address used by the backend and skopeo.
 
 ## Upload an image
 
@@ -106,7 +108,8 @@ docker pull registry.example.com/team/backend:2026.12.11
 
 | Variable | Description | Default |
 |---|---|---|
-| `REGISTRY_URL` | Upstream Registry v2 URL. Its authority is also used in pull commands shown by the UI. | `http://registry:5000` |
+| `REGISTRY_URL` | Upstream Registry v2 base URL. Must be an absolute `http(s)` URL with a host and optional port; userinfo, path, query and fragment are rejected at startup. Its authority is used for catalog, delete, skopeo and the auth file. | `http://registry:5000` |
+| `REGISTRY_PUBLIC_HOST` | Host or `host:port` shown in the UI and used in `docker pull` commands. Must not contain a scheme, path, query or userinfo. It never affects backend requests or the auth file. | Authority from `REGISTRY_URL` |
 | `REGISTRY_USER` | Optional username for Basic authentication. | Empty |
 | `REGISTRY_PASSWORD` | Password for the upstream registry. | Empty |
 | `APP_PASSWORD` | Password for the web UI. Empty disables authentication and is not recommended. | Empty |
@@ -125,6 +128,26 @@ The application listens on port **8000** inside the container.
 ### Existing registry and Docker networks
 
 The `docker-compose.yml` supplied with the repository contains only the UI service. Its default `registry:5000` hostname must resolve to an existing registry on the same Docker network. Configure an external network/alias or replace `REGISTRY_URL` with the actual address.
+
+Example for a registry that already runs in another Compose project:
+
+```yaml
+services:
+  tar2registry:
+    networks:
+      - default
+      - registry-net
+    environment:
+      REGISTRY_URL: http://registry:5000
+      REGISTRY_PUBLIC_HOST: registry.example.com:5000
+
+networks:
+  registry-net:
+    external: true
+    name: existing-registry-network
+```
+
+The external network must contain a container reachable as `registry` (or set `REGISTRY_URL` to its actual name). `REGISTRY_PUBLIC_HOST` is optional; without it the UI shows the authority from `REGISTRY_URL`.
 
 If the registry runs directly on the Docker host, use host networking where supported:
 
@@ -161,7 +184,7 @@ Uploads are processed one at a time. A named volume avoids host ownership setup;
 - Set a strong `APP_PASSWORD`; an empty value leaves the UI and API unauthenticated.
 - Registry credentials are read from environment variables and passed to skopeo through a temporary auth file.
 - `REGISTRY_TLS_VERIFY=false` disables certificate verification **only for skopeo uploads**. Catalog and delete requests still use normal platform TLS validation. A private CA and valid certificates are recommended.
-- The address derived from `REGISTRY_URL` is displayed in pull commands. If it is an internal Docker DNS name, clients outside that network will not be able to use those commands directly.
+- The host shown in pull commands comes from `REGISTRY_PUBLIC_HOST`, or from `REGISTRY_URL` when it is not set. If that address is an internal Docker DNS name, clients outside the network will not be able to use the commands directly.
 
 ## Limitations
 
