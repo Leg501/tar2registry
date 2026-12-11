@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Formats.Tar;
+using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -16,8 +17,15 @@ var registryPassword = Environment.GetEnvironmentVariable("REGISTRY_PASSWORD") ?
 var appPassword = Environment.GetEnvironmentVariable("APP_PASSWORD") ?? "";
 var enableDelete = (Environment.GetEnvironmentVariable("ENABLE_DELETE") ?? "false").Equals("true", StringComparison.OrdinalIgnoreCase);
 var registryTlsVerify = (Environment.GetEnvironmentVariable("REGISTRY_TLS_VERIFY") ?? "false").Equals("true", StringComparison.OrdinalIgnoreCase);
-var maxUploadGb = double.TryParse(Environment.GetEnvironmentVariable("MAX_UPLOAD_GB"), out var g) ? g : 5;
-var maxUploadBytes = (long)(maxUploadGb * 1024 * 1024 * 1024);
+var maxUploadSetting = Environment.GetEnvironmentVariable("MAX_UPLOAD_GB");
+var maxUploadGb = 5d;
+if (!string.IsNullOrWhiteSpace(maxUploadSetting)
+    && !double.TryParse(maxUploadSetting, NumberStyles.Float, CultureInfo.InvariantCulture, out maxUploadGb))
+    throw new InvalidOperationException("MAX_UPLOAD_GB must be a positive number with '.' as the decimal separator");
+var maxUploadBytesValue = maxUploadGb * 1024 * 1024 * 1024;
+if (!double.IsFinite(maxUploadBytesValue) || maxUploadBytesValue <= 0 || maxUploadBytesValue > long.MaxValue - 1024d * 1024)
+    throw new InvalidOperationException("MAX_UPLOAD_GB must be positive, finite and within the supported request-size range");
+var maxUploadBytes = (long)maxUploadBytesValue;
 var skopeoPath = Environment.GetEnvironmentVariable("SKOPEO_PATH") ?? "skopeo";
 var registryHost = registryUrl.Contains("//") ? registryUrl.Split("//", 2)[1] : registryUrl;
 // язык интерфейса: DEFAULT_LANGUAGE=ru|en|de|es|zh (по умолчанию ru); пользователь может переопределить cookie t2r-lang
@@ -62,7 +70,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
     {
         ["noFile"] = "no file",
         ["noManifest"] = "manifest.json not found in the archive",
-        ["badTar"] = "file does not look like a docker save tar: {0}",
+        ["badTar"] = "file does not look like a tar archive created by docker save: {0}",
         ["busy"] = "another upload is in progress — wait for it to finish",
         ["needFileRepo"] = "file and registry path are required",
         ["tooBig"] = "file is larger than {0} GB",
@@ -83,7 +91,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
     {
         ["noFile"] = "keine Datei",
         ["noManifest"] = "manifest.json im Archiv nicht gefunden",
-        ["badTar"] = "Datei sieht nicht wie ein docker-save-tar aus: {0}",
+        ["badTar"] = "Datei sieht nicht wie ein mit „docker save“ erstelltes TAR-Archiv aus: {0}",
         ["busy"] = "ein anderer Upload läuft bereits — bitte warten",
         ["needFileRepo"] = "Datei und Registry-Pfad sind erforderlich",
         ["tooBig"] = "Datei größer als {0} GB",
@@ -96,7 +104,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["manifestNotFound"] = "Manifest nicht gefunden",
         ["noDigest"] = "Registry hat keinen Digest geliefert",
         ["registryStatus"] = "Registry antwortete mit {0}",
-        ["loaded"] = "{0}:{1} in die Registry geladen",
+        ["loaded"] = "{0}:{1} in die Registry hochgeladen",
         ["markedDeleted"] = "{0}:{1} zum Löschen markiert",
         ["catalogUp"] = "{0} Repositories",
     },
@@ -115,7 +123,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["badRepoTag"] = "repo o tag no válidos",
         ["registryDown"] = "registro inaccesible",
         ["manifestNotFound"] = "manifiesto no encontrado",
-        ["noDigest"] = "el registro no devolvió digest",
+        ["noDigest"] = "el registro no devolvió un digest",
         ["registryStatus"] = "el registro devolvió {0}",
         ["loaded"] = "{0}:{1} cargado en el registro",
         ["markedDeleted"] = "{0}:{1} marcado para eliminación",
@@ -124,8 +132,8 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
     ["zh"] = new()
     {
         ["noFile"] = "没有文件",
-        ["noManifest"] = "压缩包中没有 manifest.json",
-        ["badTar"] = "文件不是 docker save 的 tar：{0}",
+        ["noManifest"] = "归档文件中没有 manifest.json",
+        ["badTar"] = "文件不是 docker save 生成的 tar 归档：{0}",
         ["busy"] = "已有另一个上传在进行 — 请等待其完成",
         ["needFileRepo"] = "需要文件和仓库路径",
         ["tooBig"] = "文件大于 {0} GB",
@@ -134,11 +142,11 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["deleteOff"] = "删除功能已禁用 (ENABLE_DELETE=false)",
         ["needRepoTag"] = "需要 repo 和 tag",
         ["badRepoTag"] = "repo 或 tag 不正确",
-        ["registryDown"] = "仓库服务不可达",
+        ["registryDown"] = "镜像仓库服务不可达",
         ["manifestNotFound"] = "清单未找到",
-        ["noDigest"] = "仓库服务未返回 digest",
-        ["registryStatus"] = "仓库服务返回 {0}",
-        ["loaded"] = "{0}:{1} 已推送到仓库",
+        ["noDigest"] = "镜像仓库服务未返回 digest",
+        ["registryStatus"] = "镜像仓库服务返回 {0}",
+        ["loaded"] = "{0}:{1} 已推送到镜像仓库",
         ["markedDeleted"] = "{0}:{1} 已标记删除",
         ["catalogUp"] = "{0} 个仓库",
     },
@@ -153,7 +161,7 @@ builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = maxUploadByt
 builder.Services.Configure<FormOptions>(o =>
 {
     o.MultipartBodyLengthLimit = maxUploadBytes + 1024 * 1024;
-    o.MemoryBufferThreshold = int.MaxValue; // буферизовать multipart на диск, не в RAM
+    o.MemoryBufferThreshold = 64 * 1024; // большие multipart-файлы буферизовать на диск, не в RAM
 });
 builder.Services.AddDistributedMemoryCache();
 builder.Services.AddSession(o =>
@@ -172,7 +180,10 @@ var authHeader = registryUser != "" ? Convert.ToBase64String(Encoding.UTF8.GetBy
 async Task<HttpResponseMessage?> SendOrNull(HttpRequestMessage req)
 {
     try { return await http.SendAsync(req); }
-    catch (HttpRequestException) { return null; } // реестр недоступен
+    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+    {
+        return null; // реестр недоступен или не ответил за время HttpClient.Timeout
+    }
 }
 
 var repoRx = new Regex(@"^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$", RegexOptions.Compiled);
@@ -185,7 +196,15 @@ async Task<(JsonElement? Body, string? Next)> RegistryGet(string path)
     if (authHeader != null) req.Headers.Authorization = new("Basic", authHeader);
     using var resp = await SendOrNull(req);
     if (resp is null || !resp.IsSuccessStatusCode) return (null, null);
-    using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+
+    JsonElement body;
+    try
+    {
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        body = doc.RootElement.Clone();
+    }
+    catch (JsonException) { return (null, null); }
+
     string? next = null;
     if (resp.Headers.TryGetValues("Link", out var links))
         foreach (var link in links)
@@ -195,7 +214,7 @@ async Task<(JsonElement? Body, string? Next)> RegistryGet(string path)
                 var b = link.IndexOf('>');
                 if (a >= 0 && b > a) next = link[(a + 1)..b];
             }
-    return (doc.RootElement.Clone(), next);
+    return (body, next);
 }
 
 IResult Html(string body) => Results.Content(body, "text/html; charset=utf-8");
@@ -232,14 +251,31 @@ IResult LoginPage(string lang, string? error)
         + $"<form method=post><input type=password name=password placeholder={t.Placeholder} autofocus><button>{t.Button}</button></form></div></body></html>");
 }
 
-app.MapGet("/login", (HttpContext ctx, string? e, string? lang) => LoginPage(
-    lang != null && knownLanguages.Contains(lang) ? lang : RequestLang(ctx), e));
+app.MapGet("/login", (HttpContext ctx, string? e, string? lang) =>
+{
+    var selected = lang != null && knownLanguages.Contains(lang) ? lang : RequestLang(ctx);
+    if (lang != null && knownLanguages.Contains(lang))
+        ctx.Response.Cookies.Append("t2r-lang", lang, new CookieOptions
+        {
+            Path = "/", MaxAge = TimeSpan.FromDays(365), SameSite = SameSiteMode.Strict
+        });
+    return LoginPage(selected, e);
+});
 
 // примитивный rate-limit входа: растущая задержка после 5 неудач с одного IP
 var loginFails = new ConcurrentDictionary<string, (int Count, DateTime Since)>();
 
 app.MapPost("/login", async (HttpContext ctx) =>
 {
+    // форма входа не должна принимать multipart-файлы и большие тела как /api/upload
+    const long maxLoginBodySize = 64 * 1024;
+    if (ctx.Request.ContentLength > maxLoginBodySize) return Results.StatusCode(413);
+    var bodySizeLimit = ctx.Features.Get<IHttpMaxRequestBodySizeFeature>();
+    if (bodySizeLimit is { IsReadOnly: false }) bodySizeLimit.MaxRequestBodySize = maxLoginBodySize;
+    if (!string.Equals(ctx.Request.ContentType?.Split(';', 2)[0].Trim(),
+            "application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
+        return Results.StatusCode(415);
+
     var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
     var now = DateTime.UtcNow;
     var attempt = loginFails.GetOrAdd(ip, _ => (0, now));
@@ -269,9 +305,18 @@ app.Use(async (ctx, next) =>
     if (appPassword == "" || ctx.Session.GetString("ok") == "1"
         || ctx.Request.Path.StartsWithSegments("/login")
         || ctx.Request.Path.StartsWithSegments("/healthz"))
+    {
         await next();
+    }
+    else if (ctx.Request.Path.StartsWithSegments("/api"))
+    {
+        ctx.Response.StatusCode = 401;
+        await ctx.Response.WriteAsJsonAsync(new { error = "unauthorized" });
+    }
     else
+    {
         ctx.Response.Redirect("/login");
+    }
 });
 
 // ---------- витрина ----------
@@ -299,12 +344,14 @@ app.MapGet("/api/catalog", async () =>
         try
         {
             var (tagsResp, _) = await RegistryGet($"/v2/{name}/tags/list");
-            tagsByRepo[i] = tagsResp is not null && tagsResp.Value.TryGetProperty("tags", out var t) && t.ValueKind == JsonValueKind.Array
+            if (tagsResp is null) return; // не выдавать ошибку запроса за репозиторий без меток
+            tagsByRepo[i] = tagsResp.Value.TryGetProperty("tags", out var t) && t.ValueKind == JsonValueKind.Array
                 ? t.EnumerateArray().Select(e => e.GetString()).Where(s => s != null).OrderDescending(StringComparer.Ordinal).ToList()
                 : new List<string?>();
         }
         finally { sem.Release(); }
     }));
+    if (tagsByRepo.Any(tags => tags is null)) return Results.StatusCode(502);
 
     var repos = names.Select((name, i) => new { name, tags = tagsByRepo[i] });
     return Results.Json(new { registryHost, enableDelete, language = defaultLanguage, repos });
@@ -314,6 +361,8 @@ app.MapGet("/api/catalog", async () =>
 
 app.MapPost("/api/inspect", async (HttpContext ctx) =>
 {
+    if (!ctx.Request.HasFormContentType)
+        return Results.Json(new { error = Msg(ctx, "noFile") }, statusCode: 400);
     var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
     var file = form.Files["file"];
     if (file is null || file.Length == 0) return Results.Json(new { error = Msg(ctx, "noFile") }, statusCode: 400);
@@ -359,6 +408,8 @@ var uploadGate = new SemaphoreSlim(1, 1); // одна загрузка за ра
 
 app.MapPost("/api/upload", async (HttpContext ctx) =>
 {
+    if (!ctx.Request.HasFormContentType)
+        return Results.Json(new { error = Msg(ctx, "needFileRepo") }, statusCode: 400);
     if (!await uploadGate.WaitAsync(0))
         return Results.Json(new { error = Msg(ctx, "busy") }, statusCode: 409);
     var tmp = Path.Combine(Path.GetTempPath(), "t2r-" + Guid.NewGuid() + ".tar");
@@ -405,6 +456,9 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
                 RedirectStandardError = true,
                 RedirectStandardOutput = false, // stdout skopeo идёт в лог контейнера
             };
+            // skopeo также складывает большие временные файлы в /tmp, а не только в /var/tmp
+            psi.ArgumentList.Add("--tmpdir");
+            psi.ArgumentList.Add(Path.GetTempPath());
             psi.ArgumentList.Add("copy");
             psi.ArgumentList.Add($"--dest-tls-verify={(registryTlsVerify ? "true" : "false")}");
             if (authFile != null) { psi.ArgumentList.Add("--dest-authfile"); psi.ArgumentList.Add(authFile); }
@@ -446,6 +500,8 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
 app.MapPost("/api/delete", async (HttpContext ctx) =>
 {
     if (!enableDelete) return Results.Json(new { error = Msg(ctx, "deleteOff") }, statusCode: 403);
+    if (!ctx.Request.HasFormContentType)
+        return Results.Json(new { error = Msg(ctx, "needRepoTag") }, statusCode: 400);
     var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
     var repo = form["repo"].ToString().Trim('/');
     var tag = form["tag"].ToString();
@@ -462,7 +518,10 @@ app.MapPost("/api/delete", async (HttpContext ctx) =>
     req.Headers.Accept.ParseAdd("application/vnd.oci.image.index.v1+json");
     using var resp = await SendOrNull(req);
     if (resp is null) return Results.Json(new { error = Msg(ctx, "registryDown") }, statusCode: 502);
-    if (!resp.IsSuccessStatusCode) return Results.Json(new { error = Msg(ctx, "manifestNotFound") }, statusCode: 404);
+    if ((int)resp.StatusCode == 404)
+        return Results.Json(new { error = Msg(ctx, "manifestNotFound") }, statusCode: 404);
+    if (!resp.IsSuccessStatusCode)
+        return Results.Json(new { error = Msg(ctx, "registryStatus", (int)resp.StatusCode) }, statusCode: 502);
     var digest = resp.Headers.TryGetValues("Docker-Content-Digest", out var vals) ? vals.FirstOrDefault() : null;
     if (digest is null) return Results.Json(new { error = Msg(ctx, "noDigest") }, statusCode: 502);
 
