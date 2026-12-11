@@ -221,8 +221,9 @@ Push в `main` запускает GitHub Actions и публикует `ghcr.io/
 | `GET` | `/healthz` | Проверка работоспособности |
 | `GET` | `/api/catalog` | Репозитории и метки |
 | `POST` | `/api/inspect` | Чтение RepoTags из архива |
-| `POST` | `/api/upload` | Загрузка архива через skopeo |
-| `POST` | `/api/delete` | Удаление манифеста, если включено |
+| `POST` | `/api/upload` | Загрузка архива через skopeo; `sourceIndex` выбирает образ в multi-image архиве |
+| `GET` | `/api/delete/preview` | Digest и все связанные метки для удаления (если включено) |
+| `POST` | `/api/delete` | Удаление манифеста, если включено; требует `expectedDigest` и полный список aliases из preview |
 
 ## Лицензия
 

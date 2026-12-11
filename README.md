@@ -221,8 +221,9 @@ A push to `main` triggers GitHub Actions and publishes `ghcr.io/leg501/tar2regis
 | `GET` | `/healthz` | Liveness check |
 | `GET` | `/api/catalog` | Repositories and tags |
 | `POST` | `/api/inspect` | Read RepoTags from an archive |
-| `POST` | `/api/upload` | Push an archive through skopeo |
-| `POST` | `/api/delete` | Delete a manifest when enabled |
+| `POST` | `/api/upload` | Push an archive through skopeo; `sourceIndex` selects an image in a multi-image archive |
+| `GET` | `/api/delete/preview` | Digest and all related tags for deletion (when enabled) |
+| `POST` | `/api/delete` | Delete a manifest when enabled; requires `expectedDigest` and the full alias list from the preview |
 
 ## License
 
