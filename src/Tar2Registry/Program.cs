@@ -86,6 +86,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["uploadCleanupFailed"] = "процесс загрузки не завершился; новые загрузки временно недоступны",
         ["badRepo"] = "некорректный путь в реестре: только строчные буквы, цифры и разделители . _ - /",
         ["badTag"] = "некорректная метка «{0}»: буквы, цифры, . _ - до 128 символов",
+        ["badSourceIndex"] = "некорректный индекс образа в архиве",
         ["deleteOff"] = "удаление отключено (ENABLE_DELETE=false)",
         ["needRepoTag"] = "нужны repo и tag",
         ["badRepoTag"] = "некорректные repo или tag",
@@ -117,6 +118,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["uploadCleanupFailed"] = "the upload process did not stop; new uploads are temporarily unavailable",
         ["badRepo"] = "invalid registry path: lowercase letters, digits and separators . _ - / only",
         ["badTag"] = "invalid tag \"{0}\": letters, digits, . _ - up to 128 characters",
+        ["badSourceIndex"] = "invalid image index in archive",
         ["deleteOff"] = "delete is disabled (ENABLE_DELETE=false)",
         ["needRepoTag"] = "repo and tag are required",
         ["badRepoTag"] = "invalid repo or tag",
@@ -148,6 +150,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["uploadCleanupFailed"] = "Der Upload-Prozess wurde nicht beendet; neue Uploads sind vorübergehend nicht verfügbar",
         ["badRepo"] = "ungültiger Registry-Pfad: nur Kleinbuchstaben, Ziffern und Trennzeichen . _ - /",
         ["badTag"] = "ungültiges Tag „{0}“: Buchstaben, Ziffern, . _ - bis 128 Zeichen",
+        ["badSourceIndex"] = "ungültiger Image-Index im Archiv",
         ["deleteOff"] = "Löschen ist deaktiviert (ENABLE_DELETE=false)",
         ["needRepoTag"] = "repo und tag sind erforderlich",
         ["badRepoTag"] = "ungültiges repo oder tag",
@@ -179,6 +182,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["uploadCleanupFailed"] = "el proceso de carga no terminó; las nuevas cargas no están disponibles temporalmente",
         ["badRepo"] = "ruta del registro no válida: solo minúsculas, dígitos y separadores . _ - /",
         ["badTag"] = "etiqueta «{0}» no válida: letras, dígitos, . _ - hasta 128 caracteres",
+        ["badSourceIndex"] = "índice de imagen no válido en el archivo",
         ["deleteOff"] = "eliminación desactivada (ENABLE_DELETE=false)",
         ["needRepoTag"] = "se requieren repo y tag",
         ["badRepoTag"] = "repo o tag no válidos",
@@ -210,6 +214,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
         ["uploadCleanupFailed"] = "上传进程未结束；新上传暂时不可用",
         ["badRepo"] = "仓库路径不正确：只能使用小写字母、数字和分隔符 . _ - /",
         ["badTag"] = "标签「{0}」不正确：字母、数字、. _ -，最多 128 个字符",
+        ["badSourceIndex"] = "归档文件中的镜像索引无效",
         ["deleteOff"] = "删除功能已禁用 (ENABLE_DELETE=false)",
         ["needRepoTag"] = "需要 repo 和 tag",
         ["badRepoTag"] = "repo 或 tag 不正确",
@@ -394,7 +399,7 @@ async Task<string> ReadSmallTextAsync(Stream source, CancellationToken cancellat
 }
 
 // Multipart читается потоком: файл пишется сразу в итоговый временный tar, без промежуточной копии формы.
-async Task<(long FileBytes, string? Repo, string? TagValue, bool HasFile, bool DuplicateFile)> ReadUploadMultipartAsync(
+async Task<(long FileBytes, string? Repo, string? TagValue, string? SourceIndexValue, bool HasFile, bool DuplicateFile)> ReadUploadMultipartAsync(
     HttpContext ctx, string tmpPath, CancellationToken cancellationToken)
 {
     string? boundary = null;
@@ -403,8 +408,8 @@ async Task<(long FileBytes, string? Repo, string? TagValue, bool HasFile, bool D
         if (MediaTypeHeaderValue.TryParse(ctx.Request.ContentType, out var mediaType))
             boundary = mediaType.Boundary.ToString();
     }
-    catch (FormatException) { return (0, null, null, false, false); }
-    if (string.IsNullOrEmpty(boundary)) return (0, null, null, false, false);
+    catch (FormatException) { return (0, null, null, null, false, false); }
+    if (string.IsNullOrEmpty(boundary)) return (0, null, null, null, false, false);
 
     var reader = new MultipartReader(boundary, ctx.Request.Body)
     {
@@ -415,6 +420,7 @@ async Task<(long FileBytes, string? Repo, string? TagValue, bool HasFile, bool D
     long fileBytes = 0;
     string? repo = null;
     string? tagValue = null;
+    string? sourceIndexValue = null;
     var hasFile = false;
     var duplicateFile = false;
     MultipartSection? section;
@@ -451,17 +457,18 @@ async Task<(long FileBytes, string? Repo, string? TagValue, bool HasFile, bool D
             var value = await ReadSmallTextAsync(section.Body, cancellationToken);
             if (name == "repo") repo = value;
             else if (name == "tag") tagValue = value;
+            else if (name == "sourceIndex") sourceIndexValue = value;
         }
         else
         {
             await section.Body.CopyToAsync(Stream.Null, cancellationToken);
         }
     }
-    return (fileBytes, repo, tagValue, hasFile, duplicateFile);
+    return (fileBytes, repo, tagValue, sourceIndexValue, hasFile, duplicateFile);
 }
 
-// Читает RepoTags из seekable-потока архива. Возвращает null, если manifest.json отсутствует.
-async Task<List<string>?> ReadRepoTagsAsync(Stream stream, CancellationToken cancellationToken)
+// Читает RepoTags каждого образа из seekable-потока архива. Возвращает null, если manifest.json отсутствует.
+async Task<List<List<string>>?> ReadArchiveImagesAsync(Stream stream, CancellationToken cancellationToken)
 {
     if (!stream.CanSeek) throw new InvalidDataException("Archive stream is not seekable");
     stream.Position = 0;
@@ -475,7 +482,7 @@ async Task<List<string>?> ReadRepoTagsAsync(Stream stream, CancellationToken can
     TarEntry? entry;
     while ((entry = await tar.GetNextEntryAsync(false, cancellationToken)) is not null)
     {
-        if (entry.EntryType != TarEntryType.RegularFile || entry.Name.TrimStart('.', '/') != "manifest.json")
+        if (entry.EntryType != TarEntryType.RegularFile || entry.Name is not ("manifest.json" or "./manifest.json"))
             continue;
         if (entry.Length > maxManifestBytes) throw new ManifestTooLargeException();
 
@@ -485,14 +492,28 @@ async Task<List<string>?> ReadRepoTagsAsync(Stream stream, CancellationToken can
         catch (UploadTooLargeException) { throw new ManifestTooLargeException(); }
         manifestStream.Position = 0;
         using var doc = JsonDocument.Parse(manifestStream);
-        var tags = new List<string>();
         var root = doc.RootElement;
-        var items = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToList() : [root];
-        foreach (var item in items)
-            if (item.TryGetProperty("RepoTags", out var rt) && rt.ValueKind == JsonValueKind.Array)
+        if (root.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("manifest.json root is not an array");
+
+        var images = new List<List<string>>();
+        foreach (var item in root.EnumerateArray())
+        {
+            var tags = new List<string>();
+            if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("RepoTags", out var rt))
+            {
+                if (rt.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("RepoTags is not an array");
                 foreach (var tg in rt.EnumerateArray())
-                    tags.Add(tg.GetString() ?? string.Empty);
-        return tags;
+                {
+                    if (tg.ValueKind != JsonValueKind.String) continue;
+                    var tag = tg.GetString();
+                    if (!string.IsNullOrEmpty(tag)) tags.Add(tag);
+                }
+            }
+            images.Add(tags);
+        }
+        return images;
     }
     return null;
 }
@@ -688,9 +709,11 @@ app.MapPost("/api/inspect", async (HttpContext ctx) =>
     {
         // Kestrel уже забуферизовал тело на диск — читаем поток напрямую, без копии в RAM
         await using var fs = file.OpenReadStream();
-        var tags = await ReadRepoTagsAsync(fs, ctx.RequestAborted);
-        if (tags is null) return Results.Json(new { error = Msg(ctx, "noManifest") }, statusCode: 400);
-        return Results.Json(new { repoTags = tags });
+        var images = await ReadArchiveImagesAsync(fs, ctx.RequestAborted);
+        if (images is null) return Results.Json(new { error = Msg(ctx, "noManifest") }, statusCode: 400);
+        var repoTags = images.SelectMany(tags => tags).ToList();
+        var imageInfos = images.Select((tags, index) => new { index, repoTags = tags }).ToList();
+        return Results.Json(new { repoTags, images = imageInfos });
     }
     catch (ExpandedArchiveTooLargeException)
     {
@@ -726,7 +749,7 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
     try
     {
         Directory.CreateDirectory(uploadTmpDir);
-        (long FileBytes, string? Repo, string? TagValue, bool HasFile, bool DuplicateFile) parsed;
+        (long FileBytes, string? Repo, string? TagValue, string? SourceIndexValue, bool HasFile, bool DuplicateFile) parsed;
         try { parsed = await ReadUploadMultipartAsync(ctx, tmp, linkedCts.Token); }
         catch (UploadTooLargeException)
         {
@@ -751,15 +774,27 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
         foreach (var tag in tags)
             if (!tagRx.IsMatch(tag))
                 return Results.Json(new { error = Msg(ctx, "badTag", tag) }, statusCode: 400);
+        var sourceIndex = 0;
+        if (!string.IsNullOrWhiteSpace(parsed.SourceIndexValue)
+            && !int.TryParse(parsed.SourceIndexValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out sourceIndex))
+            return Results.Json(new { error = Msg(ctx, "badSourceIndex") }, statusCode: 400);
+        if (sourceIndex < 0)
+            return Results.Json(new { error = Msg(ctx, "badSourceIndex") }, statusCode: 400);
         if (UploadTimedOut(ctx, timeoutCts))
             return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
 
-        // Preflight по уже записанному временному файлу: размер manifest.json и полный распакованный размер.
+        // Preflight по уже записанному временному файлу: образы, размер manifest.json и полный распакованный размер.
+        var archiveImageCount = 1;
         try
         {
             await using var archive = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous);
-            var repoTags = await ReadRepoTagsAsync(archive, linkedCts.Token);
-            if (repoTags is null) return Results.Json(new { error = Msg(ctx, "noManifest") }, statusCode: 400);
+            var images = await ReadArchiveImagesAsync(archive, linkedCts.Token);
+            if (images is null) return Results.Json(new { error = Msg(ctx, "noManifest") }, statusCode: 400);
+            if (images.Count == 0)
+                return Results.Json(new { error = Msg(ctx, "badTar", "manifest.json contains no images") }, statusCode: 400);
+            if (sourceIndex >= images.Count)
+                return Results.Json(new { error = Msg(ctx, "badSourceIndex") }, statusCode: 400);
+            archiveImageCount = images.Count;
             await ValidateExpandedSizeAsync(tmp, linkedCts.Token);
         }
         catch (ExpandedArchiveTooLargeException)
@@ -822,7 +857,7 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
             psi.ArgumentList.Add("copy");
             psi.ArgumentList.Add($"--dest-tls-verify={(registryTlsVerify ? "true" : "false")}");
             if (authFile != null) { psi.ArgumentList.Add("--dest-authfile"); psi.ArgumentList.Add(authFile); }
-            psi.ArgumentList.Add("docker-archive:" + tmp);
+            psi.ArgumentList.Add(archiveImageCount == 1 ? $"docker-archive:{tmp}" : $"docker-archive:{tmp}:@{sourceIndex}");
             psi.ArgumentList.Add($"docker://{registryHost}/{repo}:{tag}");
             using var p = Process.Start(psi)!;
             // читать stderr параллельно с ожиданием, иначе буфер pipe переполнится и процесс зависнет
