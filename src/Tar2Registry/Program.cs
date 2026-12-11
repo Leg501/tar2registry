@@ -15,7 +15,17 @@ using MediaTypeHeaderValue = Microsoft.Net.Http.Headers.MediaTypeHeaderValue;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var registryUrl = (Environment.GetEnvironmentVariable("REGISTRY_URL") ?? "http://registry:5000").TrimEnd('/');
+var registryUrl = Environment.GetEnvironmentVariable("REGISTRY_URL") ?? "http://registry:5000";
+if (!Uri.TryCreate(registryUrl, UriKind.Absolute, out var registryBaseUri)
+    || (registryBaseUri.Scheme != Uri.UriSchemeHttp && registryBaseUri.Scheme != Uri.UriSchemeHttps)
+    || registryBaseUri.UserInfo.Length != 0
+    || registryBaseUri.Query.Length != 0
+    || registryBaseUri.Fragment.Length != 0
+    || registryBaseUri.AbsolutePath != "/")
+    throw new InvalidOperationException(
+        "REGISTRY_URL must be an absolute http(s) URL with a host and optional port, without userinfo, path, query or fragment");
+var registryAuthority = registryBaseUri.Authority;
+registryUrl = registryBaseUri.GetLeftPart(UriPartial.Authority); // канонический URL без завершающего слэша
 var registryUser = Environment.GetEnvironmentVariable("REGISTRY_USER") ?? "";
 var registryPassword = Environment.GetEnvironmentVariable("REGISTRY_PASSWORD") ?? "";
 var appPassword = Environment.GetEnvironmentVariable("APP_PASSWORD") ?? "";
@@ -61,7 +71,22 @@ var uploadTmpDir = Path.GetFullPath(Environment.GetEnvironmentVariable("UPLOAD_T
 try { Directory.CreateDirectory(uploadTmpDir); }
 catch (Exception ex) { throw new InvalidOperationException($"UPLOAD_TMPDIR '{uploadTmpDir}' cannot be created or is not writable", ex); }
 var skopeoPath = Environment.GetEnvironmentVariable("SKOPEO_PATH") ?? "skopeo";
-var registryHost = registryUrl.Contains("//") ? registryUrl.Split("//", 2)[1] : registryUrl;
+// Публичный host виден клиентам в UI и docker pull; по умолчанию совпадает с upstream authority.
+// Он никогда не используется для HTTP-запросов и authfile — только для отображения.
+var registryPublicHostSetting = (Environment.GetEnvironmentVariable("REGISTRY_PUBLIC_HOST") ?? "").Trim();
+var registryPublicHost = registryAuthority;
+if (registryPublicHostSetting.Length > 0)
+{
+    if (!Uri.TryCreate("http://" + registryPublicHostSetting + "/", UriKind.Absolute, out var publicUri)
+        || publicUri.UserInfo.Length != 0
+        || publicUri.Query.Length != 0
+        || publicUri.Fragment.Length != 0
+        || publicUri.AbsolutePath != "/"
+        || !string.Equals(publicUri.Authority, registryPublicHostSetting, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException(
+            "REGISTRY_PUBLIC_HOST must be a host or host:port without scheme, path, query or userinfo");
+    registryPublicHost = publicUri.Authority;
+}
 // язык интерфейса: DEFAULT_LANGUAGE=ru|en|de|es|zh (по умолчанию ru); пользователь может переопределить cookie t2r-lang
 var defaultLanguage = (Environment.GetEnvironmentVariable("DEFAULT_LANGUAGE") ?? "ru").Trim().ToLowerInvariant() switch
 {
@@ -270,7 +295,6 @@ app.UseSession();
 
 var http = new HttpClient();
 var authHeader = registryUser != "" ? Convert.ToBase64String(Encoding.UTF8.GetBytes($"{registryUser}:{registryPassword}")) : null;
-var registryBaseUri = new Uri(registryUrl, UriKind.Absolute);
 const int maxRegistryLinkPages = 1000;
 
 static bool SameRegistryOrigin(Uri expected, Uri candidate) =>
@@ -820,7 +844,7 @@ app.MapGet("/api/catalog", async (HttpContext ctx) =>
     if (tagsByRepo.Any(tags => tags is null)) return Results.StatusCode(502);
 
     var repos = names.Select((name, i) => new { name, tags = tagsByRepo[i] });
-    return Results.Json(new { registryHost, enableDelete, language = defaultLanguage, repos });
+    return Results.Json(new { registryHost = registryPublicHost, enableDelete, language = defaultLanguage, repos });
 });
 
 // ---------- разбор tar ----------
@@ -960,7 +984,7 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
             await using var authStream = new FileStream(authFile, authOptions);
             var authJson = JsonSerializer.Serialize(new
             {
-                auths = new Dictionary<string, object> { [registryHost] = new { auth = authHeader } }
+                auths = new Dictionary<string, object> { [registryAuthority] = new { auth = authHeader } }
             });
             await authStream.WriteAsync(Encoding.UTF8.GetBytes(authJson), linkedCts.Token);
         }
@@ -1013,7 +1037,7 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
             psi.ArgumentList.Add($"--dest-tls-verify={(registryTlsVerify ? "true" : "false")}");
             if (authFile != null) { psi.ArgumentList.Add("--dest-authfile"); psi.ArgumentList.Add(authFile); }
             psi.ArgumentList.Add(archiveImageCount == 1 ? $"docker-archive:{tmp}" : $"docker-archive:{tmp}:@{sourceIndex}");
-            psi.ArgumentList.Add($"docker://{registryHost}/{repo}:{tag}");
+            psi.ArgumentList.Add($"docker://{registryAuthority}/{repo}:{tag}");
             Process? startedProcess = null;
             try { startedProcess = Process.Start(psi); }
             catch (Exception ex)

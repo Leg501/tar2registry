@@ -46,6 +46,8 @@ services:
       - "5001:8000"
     environment:
       REGISTRY_URL: http://registry:5000
+      # Хост, который видят пользователи и docker pull; REGISTRY_URL остаётся внутренним.
+      # REGISTRY_PUBLIC_HOST: registry.example.com:5000
       APP_PASSWORD: ${APP_PASSWORD:?Задайте APP_PASSWORD в .env}
       ENABLE_DELETE: "false"
     volumes:
@@ -70,7 +72,7 @@ docker compose up -d
 
 Откройте **http://localhost:5001**, войдите и загрузите архив `docker save`.
 
-В этом примере реестр не опубликован на хост. Чтобы загружать образы с других машин через `docker pull`, отдельно опубликуйте и защитите реестр, а в `REGISTRY_URL` укажите адрес, доступный клиентским машинам.
+В этом примере реестр не опубликован на хост. Чтобы загружать образы с других машин через `docker pull`, отдельно опубликуйте и защитите реестр, а в `REGISTRY_PUBLIC_HOST` укажите адрес, доступный клиентским машинам. `REGISTRY_URL` оставьте внутренним адресом реестра для backend и skopeo.
 
 ## Загрузка образа
 
@@ -106,7 +108,8 @@ docker pull registry.example.com/team/backend:2026.12.11
 
 | Переменная | Описание | По умолчанию |
 |---|---|---|
-| `REGISTRY_URL` | URL upstream Registry v2. Его host и порт также используются в командах pull, показанных в UI. | `http://registry:5000` |
+| `REGISTRY_URL` | Базовый URL upstream Registry v2. Должен быть абсолютным `http(s)` URL с host и необязательным портом; userinfo, path, query и fragment отклоняются при старте. Его authority используется для каталога, удаления, skopeo и auth-файла. | `http://registry:5000` |
+| `REGISTRY_PUBLIC_HOST` | Host или `host:port`, который показывается в UI и используется в командах `docker pull`. Не должен содержать scheme, path, query или userinfo. Не влияет на backend-запросы и auth-файл. | Authority из `REGISTRY_URL` |
 | `REGISTRY_USER` | Необязательное имя пользователя для Basic-аутентификации. | Пусто |
 | `REGISTRY_PASSWORD` | Пароль для upstream-реестра. | Пусто |
 | `APP_PASSWORD` | Пароль для веб-интерфейса. Пустое значение отключает аутентификацию и не рекомендуется. | Пусто |
@@ -125,6 +128,26 @@ docker pull registry.example.com/team/backend:2026.12.11
 ### Существующий реестр и Docker-сети
 
 Файл `docker-compose.yml` в репозитории содержит только сервис UI. Его hostname `registry:5000` должен разрешаться в существующий реестр в той же Docker-сети. Настройте external network/alias или замените `REGISTRY_URL` на фактический адрес.
+
+Пример для реестра, который уже работает в другом Compose-проекте:
+
+```yaml
+services:
+  tar2registry:
+    networks:
+      - default
+      - registry-net
+    environment:
+      REGISTRY_URL: http://registry:5000
+      REGISTRY_PUBLIC_HOST: registry.example.com:5000
+
+networks:
+  registry-net:
+    external: true
+    name: existing-registry-network
+```
+
+Во внешней сети должен быть контейнер, доступный как `registry` (или укажите его фактическое имя в `REGISTRY_URL`). `REGISTRY_PUBLIC_HOST` необязателен: без него UI показывает authority из `REGISTRY_URL`.
 
 Если реестр работает непосредственно на Docker-хосте, там, где это поддерживается, можно использовать host-сеть:
 
@@ -161,7 +184,7 @@ volumes:
 - Задайте надёжный `APP_PASSWORD`; пустое значение оставляет UI и API без аутентификации.
 - Учётные данные реестра читаются из переменных окружения и передаются в skopeo через временный auth-файл.
 - `REGISTRY_TLS_VERIFY=false` отключает проверку сертификата **только для загрузки через skopeo**. Запросы каталога и удаления по-прежнему используют обычную платформенную проверку TLS. Рекомендуется использовать валидные сертификаты и частный CA.
-- Адрес из `REGISTRY_URL` показывается в командах pull. Если это внутреннее DNS-имя Docker-сети, клиенты вне неё не смогут напрямую использовать эти команды.
+- Адрес в командах pull берётся из `REGISTRY_PUBLIC_HOST`, а если он не задан — из `REGISTRY_URL`. Если это внутреннее DNS-имя Docker-сети, клиенты вне неё не смогут напрямую использовать эти команды.
 
 ## Ограничения
 
