@@ -1,117 +1,197 @@
 # tar2registry
 
-Простой веб-интерфейс к приватному Docker-реестру (Registry v2): **витрина образов + загрузка tar-архивов кнопкой из браузера**. Заточен под сценарий «офлайн-комплект»: образы собираются где-то на стороне, приезжают на сервер в виде tar (`docker save`), и их нужно положить в локальный реестр.
+**English** | [Русский](README.ru.md)
 
-A simple web UI for a private Docker registry (Registry v2): **a browsable catalog of images plus tar archive uploads straight from the browser**. Built for the "offline image kit" workflow: images are built elsewhere, arrive at the server as tars (`docker save`), and need to land in the local registry.
+[![Build](https://github.com/Leg501/tar2registry/actions/workflows/build.yml/badge.svg)](https://github.com/Leg501/tar2registry/actions/workflows/build.yml)
+[![.NET 10](https://img.shields.io/badge/.NET-10-512bd4)](https://dotnet.microsoft.com/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
----
+A small web UI for a private **Docker Registry v2**. Browse repositories and tags, copy `docker pull` commands, and upload images from `docker save` archives directly in a browser — **no Docker daemon required on the server**.
 
-## Возможности
+Designed for offline image delivery: build an image on one machine, bring the tar archive to an isolated network, and publish it to a local registry through [skopeo](https://github.com/containers/skopeo).
 
-- **Витрина**: список репозиториев и меток (с пагинацией реестра), живой фильтр по имени/метке; клик по метке копирует `docker pull`.
-- **Загрузка tar**: выбираете файл — сервер читает `manifest.json` из архива (tar и tar.gz) и подсказывает имя и метку; грузит в реестр через `skopeo copy docker-archive:` (Docker-демон не нужен). Прогресс отправки в процентах.
-- **Пароль на вход** (опционально, с защитой от перебора), кредиты реестра только через переменные окружения.
-- **Удаление меток** — по флагу, по умолчанию выключено (иконка × на метке).
-- Всё на русском, один маленький контейнер (.NET 10 + skopeo, non-root, `/healthz`).
-
-## Переменные окружения
-
-| Переменная | Значение | По умолчанию |
-|---|---|---|
-| `REGISTRY_URL` | адрес реестра | `http://registry:5000` |
-| `REGISTRY_USER` / `REGISTRY_PASSWORD` | креды реестра (basic auth) | пусто |
-| `APP_PASSWORD` | пароль входа в UI; пусто = без входа | пусто |
-| `ENABLE_DELETE` | `true` — разрешить удаление меток в UI | `false` |
-| `MAX_UPLOAD_GB` | лимит размера tar | `5` |
-| `REGISTRY_TLS_VERIFY` | `true` — проверять TLS-сертификат реестра (https) | `false` |
-| `DEFAULT_LANGUAGE` | язык интерфейса по умолчанию: `ru`, `en`, `de`, `es`, `zh` (переключатель в шапке запоминает выбор) | `ru` |
-
-Загрузка идёт по одной за раз (tar целиком буферизуется на диск контейнера в `/tmp`); при больших образах вынесите `/tmp` в volume.
-
-## Запуск
-
-```yaml
-services:
-  tar2registry:
-    image: ghcr.io/OWNER/tar2registry:latest
-    ports: ["5001:8000"]
-    environment:
-      REGISTRY_URL: http://registry:5000
-      REGISTRY_USER: deploy
-      REGISTRY_PASSWORD: ...
-      APP_PASSWORD: ...
-```
-
-Если реестр работает на хосте, а не контейнером — используйте `network_mode: host` и `REGISTRY_URL: http://localhost:5000`.
-
-## Сборка образа
-
-Пуш в `main` запускает GitHub Actions: образ собирается и публикуется в `ghcr.io/<владелец>/tar2registry` (метки `latest` + sha). Локально:
-
-```bash
-docker build -t tar2registry .
-```
-
-## Ограничения
-
-- tar должен быть продуктом `docker save` (содержать `manifest.json`), допускается gzip-сжатие; OCI-архивы (`skopeo copy ... oci-archive:`) для загрузки не годятся.
-- Реестр без TLS: по умолчанию `--dest-tls-verify=false`, предполагается внутренняя сеть (для https включите `REGISTRY_TLS_VERIFY=true`).
-- Удаление метки помечает манифест удалённым; до сборки мусора в registry место не освободится.
-
----
-
-# English
-
-A lightweight web UI for a private Docker registry (Docker Registry API v2): **an image catalog plus one-button uploads of tar archives from the browser**. Designed for the "offline image kit" workflow: images are built elsewhere, shipped to the server as tars produced by `docker save`, and need to be pushed into the local registry.
+![tar2registry web interface](docs/screenshot.png)
 
 ## Features
 
-- **Catalog**: repositories and tags (registry pagination handled), live filter; clicking a tag copies `docker pull`.
-- **Tar upload**: pick a file — the server reads `manifest.json` inside the archive (tar and tar.gz) and suggests the repo path and tag; the image is pushed via `skopeo copy docker-archive:` (no Docker daemon required). Upload progress shown in percent.
-- **Optional password gate** for the UI (with brute-force throttling); registry credentials are supplied only via environment variables.
-- **Tag deletion** behind a flag, disabled by default (× icon on a tag).
-- One small container: .NET 10 + skopeo, non-root, `/healthz`. UI is in Russian.
+- **Image catalog** with registry pagination, live filtering, and scrollable tag lists.
+- **Tar and tar.gz uploads** with automatic repository/tag suggestions from `manifest.json`.
+- **Multiple destination tags** for the uploaded image.
+- **Upload progress**, including the server-side push stage.
+- **Optional UI password** and Basic authentication for the upstream registry.
+- **Russian, English, German, Spanish, and Chinese** interface languages.
+- Optional manifest deletion, disabled by default.
+- A single non-root container with a `/healthz` endpoint.
 
-## Environment variables
+## Quick start
 
-| Variable | Meaning | Default |
-|---|---|---|
-| `REGISTRY_URL` | registry address | `http://registry:5000` |
-| `REGISTRY_USER` / `REGISTRY_PASSWORD` | registry credentials (basic auth) | empty |
-| `APP_PASSWORD` | UI login password; empty = no login | empty |
-| `ENABLE_DELETE` | `true` to allow deleting tags from the UI | `false` |
-| `MAX_UPLOAD_GB` | upload size limit | `5` |
-| `REGISTRY_TLS_VERIFY` | `true` to verify the registry's TLS certificate (https) | `false` |
-| `DEFAULT_LANGUAGE` | default UI language: `ru`, `en`, `de`, `es`, `zh` (the header switcher remembers the choice) | `ru` |
+> The application needs an existing Registry v2. The example below starts an unauthenticated registry that is accessible only inside the Compose network and protects the web UI with a password.
 
-Uploads run one at a time (the tar is fully buffered to the container's `/tmp`); mount a volume at `/tmp` for large images.
-
-## Running
+Create `docker-compose.yml`:
 
 ```yaml
 services:
+  registry:
+    image: registry:2
+    restart: unless-stopped
+    volumes:
+      - registry-data:/var/lib/registry
+
   tar2registry:
-    image: ghcr.io/OWNER/tar2registry:latest
-    ports: ["5001:8000"]
+    image: ghcr.io/leg501/tar2registry:latest
+    restart: unless-stopped
+    depends_on:
+      - registry
+    ports:
+      - "5001:8000"
     environment:
       REGISTRY_URL: http://registry:5000
-      REGISTRY_USER: deploy
-      REGISTRY_PASSWORD: ...
-      APP_PASSWORD: ...
+      APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env}
+      ENABLE_DELETE: "false"
+    volumes:
+      - upload-tmp:/tmp
+
+volumes:
+  registry-data:
+  upload-tmp:
 ```
 
-If the registry runs on the host rather than as a container, use `network_mode: host` and `REGISTRY_URL: http://localhost:5000`.
+Create `.env` next to it:
 
-## Building the image
+```dotenv
+APP_PASSWORD=replace-with-a-strong-password
+```
 
-A push to `main` triggers GitHub Actions: the image is built and published to `ghcr.io/<owner>/tar2registry` (tags `latest` + commit sha). Locally:
+Start the services:
+
+```bash
+docker compose up -d
+```
+
+Open **http://localhost:5001**, sign in, and upload a `docker save` archive.
+
+The registry itself is not published to the host in this example. To pull images from another machine, expose and secure it separately, then use an address reachable from client machines in `REGISTRY_URL`.
+
+## Upload an image
+
+Save an image on a machine with Docker:
+
+```bash
+docker save --output backend.tar registry.example.com/team/backend:2026.12.11
+```
+
+Gzip compression is also supported:
+
+```bash
+docker save registry.example.com/team/backend:2026.12.11 | gzip > backend.tar.gz
+```
+
+In the web UI:
+
+1. Select the archive.
+2. Check the suggested registry path and tags.
+3. Add custom tags if needed.
+4. Click **Upload**.
+
+The source registry, including a port, is removed from archive references. For example, `registry.example:5000/team/backend:stable` becomes repository `team/backend` with tag `stable` in the destination registry.
+
+After uploading, click a tag to copy its pull command:
+
+```bash
+docker pull registry.example.com/team/backend:2026.12.11
+```
+
+## Configuration
+
+| Variable | Description | Default |
+|---|---|---|
+| `REGISTRY_URL` | Upstream Registry v2 URL. Its authority is also used in pull commands shown by the UI. | `http://registry:5000` |
+| `REGISTRY_USER` | Optional username for Basic authentication. | Empty |
+| `REGISTRY_PASSWORD` | Password for the upstream registry. | Empty |
+| `APP_PASSWORD` | Password for the web UI. Empty disables authentication and is not recommended. | Empty |
+| `ENABLE_DELETE` | Enables manifest deletion by digest. **All tags pointing to that manifest may be affected.** | `false` |
+| `MAX_UPLOAD_GB` | Maximum input archive size in GiB. Use `.` as the decimal separator. | `5` |
+| `REGISTRY_TLS_VERIFY` | Verify the registry certificate for skopeo uploads. | `false` |
+| `DEFAULT_LANGUAGE` | Initial UI language: `ru`, `en`, `de`, `es`, or `zh`. | `ru` |
+| `SKOPEO_PATH` | Path to the skopeo executable. | `skopeo` (`/usr/bin/skopeo` in the container) |
+
+The application listens on port **8000** inside the container.
+
+### Existing registry and Docker networks
+
+The `docker-compose.yml` supplied with the repository contains only the UI service. Its default `registry:5000` hostname must resolve to an existing registry on the same Docker network. Configure an external network/alias or replace `REGISTRY_URL` with the actual address.
+
+If the registry runs directly on the Docker host, use host networking where supported:
+
+```yaml
+network_mode: host
+environment:
+  REGISTRY_URL: http://localhost:5000
+```
+
+## Temporary storage
+
+Uploads require more free space than the archive itself:
+
+- multipart request buffering and the destination temporary tar may coexist;
+- gzip content is expanded during processing;
+- skopeo creates additional temporary files in the configured temporary directory.
+
+For large images, mount a sufficiently large writable volume at `/tmp`:
+
+```yaml
+volumes:
+  - upload-tmp:/tmp
+```
+
+Uploads are processed one at a time. Ensure that the volume is writable by the non-root container user.
+
+## Security notes
+
+- The built-in HTTP listener does not provide TLS. For remote access, use an **HTTPS reverse proxy**.
+- Set a strong `APP_PASSWORD`; an empty value leaves the UI and API unauthenticated.
+- Registry credentials are read from environment variables and passed to skopeo through a temporary auth file.
+- `REGISTRY_TLS_VERIFY=false` disables certificate verification **only for skopeo uploads**. Catalog and delete requests still use normal platform TLS validation. A private CA and valid certificates are recommended.
+- The address derived from `REGISTRY_URL` is displayed in pull commands. If it is an internal Docker DNS name, clients outside that network will not be able to use those commands directly.
+
+## Limitations
+
+- Input must be a `docker save` archive containing `manifest.json`; OCI archives are not supported.
+- Use archives containing **one image**. Multi-image archives produced by `docker save imageA imageB` are not currently supported.
+- When uploading several tags, a later failure can leave earlier tags already published. Check the catalog after an error.
+- Only catalog pagination is followed; tag-list pagination is not yet implemented.
+- Deletion is **manifest deletion by digest**, not isolated untagging. Other tags referencing the same digest may also be removed. Disk space is reclaimed only after registry garbage collection.
+
+## Development
+
+Prerequisites: **.NET 10 SDK**, **skopeo**, and a reachable Registry v2.
+
+```bash
+REGISTRY_URL=http://localhost:5000 \
+ASPNETCORE_URLS=http://localhost:5080 \
+dotnet run --project src/Tar2Registry/Tar2Registry.csproj
+```
+
+Open `http://localhost:5080`.
+
+Build the container locally:
 
 ```bash
 docker build -t tar2registry .
 ```
 
-## Limitations
+A push to `main` triggers GitHub Actions and publishes `ghcr.io/leg501/tar2registry` with `latest` and commit-SHA tags.
 
-- The tar must be the output of `docker save` (must contain `manifest.json`); gzip compression is accepted. OCI archives (`skopeo copy ... oci-archive:`) are not accepted for upload.
-- Registry over plain HTTP: `--dest-tls-verify=false` by default, intended for an internal network (set `REGISTRY_TLS_VERIFY=true` for https).
-- Deleting a tag marks the manifest as deleted; disk space is reclaimed only after the registry's garbage collection.
+## API endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/healthz` | Liveness check |
+| `GET` | `/api/catalog` | Repositories and tags |
+| `POST` | `/api/inspect` | Read RepoTags from an archive |
+| `POST` | `/api/upload` | Push an archive through skopeo |
+| `POST` | `/api/delete` | Delete a manifest when enabled |
+
+## License
+
+[MIT](LICENSE)
