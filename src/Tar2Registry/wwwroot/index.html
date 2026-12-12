@@ -273,6 +273,7 @@ ru: {
   readFail:'Не удалось прочитать архив: {0}', foundReady:'Метки в архиве — нажмите, чтобы добавить:',
   foundNone:'Метки в архиве не найдены — укажите путь и метки ниже вручную',
   fixedPath:'Путь в реестре поправлен на путь из архива: <code>{0}</code>',
+  invalidTag:'Недопустимая метка: <code>{0}</code>',
   uploading:'Загружаю… {0}%', pushing:'Пушу в реестр…', uploaded:'Загружено: {0}', partialLoaded:'Частично загружено: {0}. Не загружено: {1}', unknownErr:'неизвестная ошибка',
 },
 en: {
@@ -292,6 +293,7 @@ en: {
   readFail:'Could not read archive: {0}', foundReady:'Tags in the archive — click to add:',
   foundNone:'No tags found in the archive — set the path and tags below manually',
   fixedPath:'Registry path corrected to the archive path: <code>{0}</code>',
+  invalidTag:'Invalid tag: <code>{0}</code>',
   uploading:'Uploading… {0}%', pushing:'Pushing to the registry…', uploaded:'Uploaded: {0}', partialLoaded:'Partially uploaded: {0}. Failed: {1}', unknownErr:'unknown error',
 },
 de: {
@@ -311,6 +313,7 @@ de: {
   readFail:'Archiv konnte nicht gelesen werden: {0}', foundReady:'Tags im Archiv — zum Hinzufügen anklicken:',
   foundNone:'Keine Tags im Archiv gefunden — Pfad und Tags unten manuell angeben',
   fixedPath:'Registry-Pfad an Archiv-Pfad angeglichen: <code>{0}</code>',
+  invalidTag:'Ungültiges Tag: <code>{0}</code>',
   uploading:'Wird hochgeladen… {0} %', pushing:'Wird in die Registry gepusht…', uploaded:'Hochgeladen: {0}', partialLoaded:'Teilweise hochgeladen: {0}. Fehlgeschlagen: {1}', unknownErr:'unbekannter Fehler',
 },
 es: {
@@ -330,6 +333,7 @@ es: {
   readFail:'No se pudo leer el archivo: {0}', foundReady:'Etiquetas del archivo — haga clic para añadir:',
   foundNone:'No se encontraron etiquetas en el archivo — indique ruta y etiquetas manualmente abajo',
   fixedPath:'Ruta del registro corregida para coincidir con la ruta obtenida del archivo: <code>{0}</code>',
+  invalidTag:'Etiqueta no válida: <code>{0}</code>',
   uploading:'Subiendo… {0}%', pushing:'Enviando al registro…', uploaded:'Subido: {0}', partialLoaded:'Subida parcial: {0}. Con errores: {1}', unknownErr:'error desconocido',
 },
 zh: {
@@ -349,6 +353,7 @@ zh: {
   readFail:'无法读取归档文件：{0}', foundReady:'归档文件中的标签 — 点击添加：',
   foundNone:'归档文件中未找到标签 — 请在下方手动填写路径和标签',
   fixedPath:'仓库路径已根据归档文件修正为：<code>{0}</code>',
+  invalidTag:'无效标签：<code>{0}</code>',
   uploading:'上传中… {0}%', pushing:'正在推送到镜像仓库…', uploaded:'已上传：{0}', partialLoaded:'部分上传成功：{0}。失败：{1}', unknownErr:'未知错误',
 },
 };
@@ -676,6 +681,18 @@ function addTag(t) {
   return true;
 }
 
+function commitTagInput() {
+  const input = $('taginput'), value = input.value;
+  if (value.trim() && !addTag(value)) {
+    msg(t('invalidTag', esc(value)), 'error');
+    input.classList.add('open');
+    return false;
+  }
+  input.value = '';
+  input.classList.remove('open');
+  return true;
+}
+
 function syncFoundChips() {
   document.querySelectorAll('#foundchips .tag').forEach(b => {
     b.classList.toggle('active', selectedTags.includes(b.dataset.tag));
@@ -685,32 +702,21 @@ function syncFoundChips() {
 $('taginput').addEventListener('keydown', ev => {
   if (ev.key === 'Enter' || ev.key === ',') {
     ev.preventDefault();
-    if (addTag($('taginput').value)) { $('taginput').value = ''; $('taginput').classList.remove('open'); }
+    commitTagInput();
   } else if (ev.key === 'Backspace' && !$('taginput').value && selectedTags.length) {
     selectedTags.pop(); renderTags();
   } else if (ev.key === 'Escape') {
     $('taginput').value = ''; $('taginput').classList.remove('open');
   }
 });
-$('taginput').addEventListener('blur', () => {
-  addTag($('taginput').value); $('taginput').value = ''; $('taginput').classList.remove('open');
-});
+$('taginput').addEventListener('blur', commitTagInput);
 $('addown').addEventListener('click', () => { $('taginput').classList.add('open'); $('taginput').focus(); });
 
 $('upl').addEventListener('submit', async ev => {
   ev.preventDefault();
-  // страховка: путь без «/» при найденном из архива пути со «/» — поправить (типичная ошибка «-» вместо «/»)
-  const firstFound = $('foundchips').firstElementChild;
-  if (firstFound) {
-    const nameFromArchive = firstFound.dataset.repo;
-    if ($('repo').value && !$('repo').value.includes('/') && nameFromArchive.includes('/')) {
-      $('repo').value = nameFromArchive;
-      msg(t('fixedPath', esc(nameFromArchive)), 'info');
-    }
-  }
+  // незавершённый ввод в поле метки — добавить перед отправкой; невалидный — оставить для исправления
+  if (!commitTagInput()) return;
   const btn = $('btn'), prog = $('prog'), bar = $('progbar');
-  // незавершённый ввод в поле метки — добавить перед отправкой
-  addTag($('taginput').value); $('taginput').value = '';
   btn.disabled = true;
   $('file').disabled = true; // пока идёт загрузка, файл менять нельзя
   syncFileName();

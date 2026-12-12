@@ -117,8 +117,8 @@ docker pull registry.example.com/team/backend:2026.12.11
 | `MAX_UPLOAD_GB` | Maximum input archive size in GiB. Use `.` as the decimal separator. | `5` |
 | `MAX_EXPANDED_UPLOAD_GB` | Maximum size after gzip decompression. `manifest.json` is additionally limited to 16 MiB. | `4 × MAX_UPLOAD_GB` |
 | `MAX_UPLOAD_TAGS` | Maximum number of destination tags in one upload (1–1000). | `20` |
-| `UPLOAD_TIMEOUT_SECONDS` | Deadline for receiving the archive and all skopeo copies, in seconds (1–86400). Passed to skopeo as `--command-timeout`. | `7200` |
-| `UPLOAD_TMPDIR` | Directory for the streamed upload, auth file, and skopeo `--tmpdir`. Created at startup if missing. | System temp directory (`/tmp` in the container) |
+| `UPLOAD_TIMEOUT_SECONDS` | Deadline for archive inspection and upload, including receiving the archive and all skopeo copies, in seconds (1–86400). Passed to skopeo as `--command-timeout`. | `7200` |
+| `UPLOAD_TMPDIR` | Directory for streamed inspect/upload files, the auth file, and skopeo `--tmpdir`. Created at startup if missing. | System temp directory (`/tmp` in the container) |
 | `REGISTRY_TLS_VERIFY` | Verify the registry certificate for skopeo uploads. | `false` |
 | `DEFAULT_LANGUAGE` | Initial UI language: `ru`, `en`, `de`, `es`, or `zh`. | `ru` |
 | `SKOPEO_PATH` | Path to the skopeo executable. | `skopeo` (`/usr/bin/skopeo` in the container) |
@@ -159,7 +159,7 @@ environment:
 
 ## Temporary storage
 
-The upload endpoint streams the multipart file directly to one temporary tar in `UPLOAD_TMPDIR`; it does not keep a second backend copy. Skopeo uses the same directory for its working files and may decompress gzip content there.
+The inspect and upload endpoints stream the multipart file directly to one temporary tar in `UPLOAD_TMPDIR`; they do not keep a second backend copy. Skopeo uses the same directory for its working files and may decompress gzip content there.
 
 Plan free space conservatively as:
 
@@ -176,7 +176,7 @@ volumes:
   - upload-tmp:/tmp
 ```
 
-Uploads are processed one at a time. A named volume avoids host ownership setup; a bind-mounted host directory must be writable by the non-root container user. When the upload deadline expires, the skopeo process tree is killed and awaited before cleanup; if it does not stop, the error is logged and subsequent uploads remain blocked until restart.
+Archive inspections and uploads are processed one at a time. A named volume avoids host ownership setup; a bind-mounted host directory must be writable by the non-root container user. When the upload deadline expires, the skopeo process tree is killed and awaited before cleanup; if it does not stop, the error is logged and subsequent uploads remain blocked until restart.
 
 ## Security notes
 
@@ -211,6 +211,8 @@ Build the container locally:
 ```bash
 docker build -t tar2registry .
 ```
+
+Current review notes and remaining fixes are tracked in [docs/review-2026-12-12.md](docs/review-2026-12-12.md).
 
 A push to `main` triggers GitHub Actions and publishes `ghcr.io/leg501/tar2registry` with `latest` and commit-SHA tags.
 

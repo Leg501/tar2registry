@@ -1,6 +1,6 @@
 services:
   tar2registry:
-    image: ghcr.io/OWNER/tar2registry:latest
+    image: ghcr.io/leg501/tar2registry:latest
     container_name: tar2registry
     restart: unless-stopped
     ports:

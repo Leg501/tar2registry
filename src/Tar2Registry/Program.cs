@@ -107,6 +107,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
     ["ru"] = new()
     {
         ["noFile"] = "нет файла",
+        ["badForm"] = "некорректная форма загрузки",
         ["noManifest"] = "в архиве нет manifest.json",
         ["badTar"] = "файл не похож на docker save tar: {0}",
         ["busy"] = "уже идёт другая загрузка — дождитесь её окончания",
@@ -140,6 +141,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
     ["en"] = new()
     {
         ["noFile"] = "no file",
+        ["badForm"] = "invalid upload form",
         ["noManifest"] = "manifest.json not found in the archive",
         ["badTar"] = "file does not look like a tar archive created by docker save: {0}",
         ["busy"] = "another upload is in progress — wait for it to finish",
@@ -173,6 +175,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
     ["de"] = new()
     {
         ["noFile"] = "keine Datei",
+        ["badForm"] = "ungültiges Upload-Formular",
         ["noManifest"] = "manifest.json im Archiv nicht gefunden",
         ["badTar"] = "Datei sieht nicht wie ein mit „docker save“ erstelltes TAR-Archiv aus: {0}",
         ["busy"] = "ein anderer Upload läuft bereits — bitte warten",
@@ -206,6 +209,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
     ["es"] = new()
     {
         ["noFile"] = "no hay archivo",
+        ["badForm"] = "formulario de carga no válido",
         ["noManifest"] = "manifest.json no encontrado en el archivo",
         ["badTar"] = "el archivo no parece un tar de docker save: {0}",
         ["busy"] = "ya hay otra carga en curso — espere a que termine",
@@ -239,6 +243,7 @@ var ApiMsgs = new Dictionary<string, Dictionary<string, string>>
     ["zh"] = new()
     {
         ["noFile"] = "没有文件",
+        ["badForm"] = "上传表单无效",
         ["noManifest"] = "归档文件中没有 manifest.json",
         ["badTar"] = "文件不是 docker save 生成的 tar 归档：{0}",
         ["busy"] = "已有另一个上传在进行 — 请等待其完成",
@@ -312,7 +317,7 @@ async Task<HttpResponseMessage?> SendOrNull(HttpRequestMessage req, Cancellation
     }
 }
 
-var repoRx = new Regex(@"^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$", RegexOptions.Compiled);
+var repoRx = new Regex(@"^[a-z0-9]+((?:[._]|__|(?>-+))[a-z0-9]+)*(/[a-z0-9]+((?:[._]|__|(?>-+))[a-z0-9]+)*)*$", RegexOptions.Compiled);
 var tagRx = new Regex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", RegexOptions.Compiled);
 var digestRx = new Regex(@"^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$", RegexOptions.Compiled);
 
@@ -604,7 +609,17 @@ async Task<(long FileBytes, string? Repo, string? TagValue, string? SourceIndexV
             }
 
             hasFile = true;
-            await using var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous);
+            var fileOptions = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                BufferSize = 81920,
+                Options = FileOptions.Asynchronous
+            };
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                fileOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            await using var fs = new FileStream(tmpPath, fileOptions);
             fileBytes = await CopyLimitedAsync(section.Body, fs, maxUploadBytes, cancellationToken);
         }
         else if (ContentDispositionHeaderValueIdentityExtensions.IsFormDisposition(disposition))
@@ -654,11 +669,13 @@ async Task<List<List<string>>?> ReadArchiveImagesAsync(Stream stream, Cancellati
         var images = new List<List<string>>();
         foreach (var item in root.EnumerateArray())
         {
+            if (item.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("manifest.json image entry is not an object");
             var tags = new List<string>();
-            if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("RepoTags", out var rt))
+            if (item.TryGetProperty("RepoTags", out var rt) && rt.ValueKind != JsonValueKind.Null)
             {
                 if (rt.ValueKind != JsonValueKind.Array)
-                    throw new InvalidDataException("RepoTags is not an array");
+                    throw new InvalidDataException("RepoTags is not an array or null");
                 foreach (var tg in rt.EnumerateArray())
                 {
                     if (tg.ValueKind != JsonValueKind.String) continue;
@@ -849,48 +866,84 @@ app.MapGet("/api/catalog", async (HttpContext ctx) =>
 
 // ---------- разбор tar ----------
 
+var uploadGate = new SemaphoreSlim(1, 1); // одновременно только один inspect/upload: tar пишется на диск целиком
+
 app.MapPost("/api/inspect", async (HttpContext ctx) =>
 {
     if (!ctx.Request.HasFormContentType)
         return Results.Json(new { error = Msg(ctx, "noFile") }, statusCode: 400);
     if (ctx.Request.ContentLength > maxUploadBytes + 1024 * 1024)
         return Results.Json(new { error = Msg(ctx, "tooBig", maxUploadGb) }, statusCode: 413);
-    IFormCollection form;
-    try { form = await ctx.Request.ReadFormAsync(ctx.RequestAborted); }
+    if (!await uploadGate.WaitAsync(0))
+        return Results.Json(new { error = Msg(ctx, "busy") }, statusCode: 409);
+    var tmp = Path.Combine(uploadTmpDir, "t2r-" + Guid.NewGuid() + ".tar");
+    using var timeoutCts = new CancellationTokenSource(uploadTimeout);
+    using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, timeoutCts.Token);
+    try
+    {
+        Directory.CreateDirectory(uploadTmpDir);
+        (long FileBytes, string? Repo, string? TagValue, string? SourceIndexValue, bool HasFile, bool DuplicateFile) parsed;
+        try { parsed = await ReadUploadMultipartAsync(ctx, tmp, linkedCts.Token); }
+        catch (UploadTooLargeException)
+        {
+            return Results.Json(new { error = Msg(ctx, "tooBig", maxUploadGb) }, statusCode: 413);
+        }
+        catch (InvalidDataException)
+        {
+            return Results.Json(new { error = Msg(ctx, "badForm") }, statusCode: 400);
+        }
+        if (UploadTimedOut(ctx, timeoutCts))
+            return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
+        if (!parsed.HasFile || parsed.DuplicateFile || parsed.FileBytes == 0)
+            return Results.Json(new { error = Msg(ctx, "noFile") }, statusCode: 400);
+
+        try
+        {
+            await using var fs = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous);
+            var images = await ReadArchiveImagesAsync(fs, linkedCts.Token);
+            if (images is null) return Results.Json(new { error = Msg(ctx, "noManifest") }, statusCode: 400);
+            if (UploadTimedOut(ctx, timeoutCts))
+                return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
+            var repoTags = images.SelectMany(tags => tags).ToList();
+            var imageInfos = images.Select((tags, index) => new { index, repoTags = tags }).ToList();
+            return Results.Json(new { repoTags, images = imageInfos });
+        }
+        catch (ExpandedArchiveTooLargeException)
+        {
+            return Results.Json(new { error = Msg(ctx, "expandedTooBig", maxExpandedGb) }, statusCode: 413);
+        }
+        catch (ManifestTooLargeException)
+        {
+            return Results.Json(new { error = Msg(ctx, "manifestTooLarge", maxManifestBytes / 1024 / 1024) }, statusCode: 413);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return Results.Json(new { error = Msg(ctx, "badTar", ex.Message) }, statusCode: 400);
+        }
+    }
     catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
     {
         return Results.Json(new { error = Msg(ctx, "tooBig", maxUploadGb) }, statusCode: 413);
     }
-    var file = form.Files["file"];
-    if (file is null || file.Length == 0) return Results.Json(new { error = Msg(ctx, "noFile") }, statusCode: 400);
-    try
+    catch (OperationCanceledException)
     {
-        // Kestrel уже забуферизовал тело на диск — читаем поток напрямую, без копии в RAM
-        await using var fs = file.OpenReadStream();
-        var images = await ReadArchiveImagesAsync(fs, ctx.RequestAborted);
-        if (images is null) return Results.Json(new { error = Msg(ctx, "noManifest") }, statusCode: 400);
-        var repoTags = images.SelectMany(tags => tags).ToList();
-        var imageInfos = images.Select((tags, index) => new { index, repoTags = tags }).ToList();
-        return Results.Json(new { repoTags, images = imageInfos });
+        if (UploadTimedOut(ctx, timeoutCts))
+            return Results.Json(new { error = Msg(ctx, "uploadTimeout", uploadTimeoutSeconds) }, statusCode: 504);
+        return Results.StatusCode(499);
     }
-    catch (ExpandedArchiveTooLargeException)
-    {
-        return Results.Json(new { error = Msg(ctx, "expandedTooBig", maxExpandedGb) }, statusCode: 413);
-    }
-    catch (ManifestTooLargeException)
-    {
-        return Results.Json(new { error = Msg(ctx, "manifestTooLarge", maxManifestBytes / 1024 / 1024) }, statusCode: 413);
-    }
-    catch (OperationCanceledException) { return Results.StatusCode(499); }
     catch (Exception ex)
     {
-        return Results.Json(new { error = Msg(ctx, "badTar", ex.Message) }, statusCode: 400);
+        return Results.Json(new { error = ex.Message }, statusCode: 500);
+    }
+    finally
+    {
+        DeleteTempFile(tmp);
+        uploadGate.Release();
     }
 }).DisableAntiforgery();
 
 // ---------- загрузка ----------
-
-var uploadGate = new SemaphoreSlim(1, 1); // одна загрузка за раз: tar пишется на диск целиком
 
 app.MapPost("/api/upload", async (HttpContext ctx) =>
 {
@@ -919,7 +972,7 @@ app.MapPost("/api/upload", async (HttpContext ctx) =>
         }
         catch (InvalidDataException)
         {
-            return Results.Json(new { error = Msg(ctx, "needFileRepo") }, statusCode: 400);
+            return Results.Json(new { error = Msg(ctx, "badForm") }, statusCode: 400);
         }
 
         var repo = (parsed.Repo ?? string.Empty).Trim().Trim('/');
